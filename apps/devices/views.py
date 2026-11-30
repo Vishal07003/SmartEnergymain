@@ -14,6 +14,7 @@ from apps.devices.serializers import (
     DeviceDetailSerializer,
     DeviceCreateSerializer,
     RelayChannelSerializer,
+    RelayChannelCreateUpdateSerializer,
     DeviceHeartbeatSerializer,
     AssignRoomSerializer,
     DeviceCommandSerializer,
@@ -101,11 +102,64 @@ class DeviceViewSet(viewsets.ModelViewSet):
         description="Returns all controllable and fixed relay channels configured for this device.",
         responses={200: RelayChannelSerializer(many=True)}
     )
-    @action(detail=True, methods=['get'], url_path='channels')
+    @action(detail=True, methods=['get', 'post'], url_path='channels')
     def channels(self, request, pk=None):
         device = self.get_object()
-        serializer = RelayChannelSerializer(device.channels.all(), many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        if request.method == 'GET':
+            serializer = RelayChannelSerializer(device.channels.all(), many=True)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+
+        # POST - Add new relay channel to this device
+        serializer = RelayChannelCreateUpdateSerializer(
+            data=request.data,
+            context={'device': device}
+        )
+        serializer.is_valid(raise_exception=True)
+        channel = serializer.save(device=device)
+        return Response(RelayChannelSerializer(channel).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        summary="Update or Delete Relay Channel",
+        description="Edit appliance label or channel index, or remove a configured relay channel.",
+        request=RelayChannelCreateUpdateSerializer,
+        responses={
+            200: RelayChannelSerializer,
+            204: OpenApiResponse(description="Relay channel deleted successfully"),
+            400: OpenApiResponse(description="Invalid channel or safety locked"),
+            404: OpenApiResponse(description="Channel not found"),
+        }
+    )
+    @action(detail=True, methods=['patch', 'put', 'delete'], url_path=r'channels/(?P<channel_id>\d+)')
+    def manage_channel(self, request, pk=None, channel_id=None):
+        device = self.get_object()
+        try:
+            channel = device.channels.get(id=channel_id)
+        except RelayChannel.DoesNotExist:
+            return Response(
+                {"detail": f"Relay channel with ID {channel_id} not found on this device."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        if request.method == 'DELETE':
+            if channel.safety_locked:
+                return Response(
+                    {"detail": f"Cannot delete '{channel.label}' because it is safety-locked."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            channel.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+
+        # PATCH / PUT
+        serializer = RelayChannelCreateUpdateSerializer(
+            channel,
+            data=request.data,
+            partial=(request.method == 'PATCH'),
+            context={'device': device}
+        )
+        serializer.is_valid(raise_exception=True)
+        updated = serializer.save()
+        return Response(RelayChannelSerializer(updated).data, status=status.HTTP_200_OK)
+
 
     @extend_schema(
         summary="Get Device Heartbeat History",

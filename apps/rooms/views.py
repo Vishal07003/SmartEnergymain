@@ -1,4 +1,4 @@
-from rest_framework import viewsets, filters
+from rest_framework import viewsets, filters, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
@@ -103,4 +103,16 @@ class RoomViewSet(viewsets.ModelViewSet):
         if self.action == 'retrieve':
             return RoomDetailSerializer
         return RoomListSerializer
+
+    def destroy(self, request, *args, **kwargs):
+        room = self.get_object()
+        assigned_devices_count = room.devices.count()
+        if assigned_devices_count > 0:
+            return Response(
+                {
+                    "detail": f"Cannot delete room '{room.name}' ({room.room_number}) because it has {assigned_devices_count} assigned controller(s). Please unassign or remove the controller(s) first."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().destroy(request, *args, **kwargs)
 

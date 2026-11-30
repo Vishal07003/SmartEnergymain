@@ -43,11 +43,11 @@ class FloorSerializer(serializers.ModelSerializer):
 
 
 class RoomListSerializer(serializers.ModelSerializer):
-    building_id = serializers.IntegerField(source='floor.building.id', read_only=True)
-    building_name = serializers.CharField(source='floor.building.name', read_only=True)
-    building_code = serializers.CharField(source='floor.building.code', read_only=True)
-    floor_level = serializers.IntegerField(source='floor.level', read_only=True)
-    floor_name = serializers.CharField(source='floor.name', read_only=True)
+    building_id = serializers.IntegerField(source='floor.building.id', read_only=True, default=None)
+    building_name = serializers.CharField(source='floor.building.name', read_only=True, default=None)
+    building_code = serializers.CharField(source='floor.building.code', read_only=True, default=None)
+    floor_level = serializers.IntegerField(source='floor.level', read_only=True, default=None)
+    floor_name = serializers.CharField(source='floor.name', read_only=True, default=None)
     devices_count = serializers.IntegerField(source='devices.count', read_only=True)
     sensors_count = serializers.IntegerField(source='sensors.count', read_only=True)
 
@@ -74,14 +74,27 @@ class RoomListSerializer(serializers.ModelSerializer):
             'created_at',
         ]
         read_only_fields = ['id', 'created_at', 'last_state_change']
+        extra_kwargs = {
+            'floor': {'required': False, 'allow_null': True},
+        }
+
+    def validate_room_number(self, value):
+        val = value.strip().upper()
+        instance = getattr(self, 'instance', None)
+        qs = Room.objects.filter(room_number__iexact=val)
+        if instance:
+            qs = qs.exclude(pk=instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(f"Room with number '{val}' already exists.")
+        return val
 
 
 class RoomDetailSerializer(serializers.ModelSerializer):
-    building_id = serializers.IntegerField(source='floor.building.id', read_only=True)
-    building_name = serializers.CharField(source='floor.building.name', read_only=True)
-    building_code = serializers.CharField(source='floor.building.code', read_only=True)
-    floor_level = serializers.IntegerField(source='floor.level', read_only=True)
-    floor_name = serializers.CharField(source='floor.name', read_only=True)
+    building_id = serializers.IntegerField(source='floor.building.id', read_only=True, default=None)
+    building_name = serializers.CharField(source='floor.building.name', read_only=True, default=None)
+    building_code = serializers.CharField(source='floor.building.code', read_only=True, default=None)
+    floor_level = serializers.IntegerField(source='floor.level', read_only=True, default=None)
+    floor_name = serializers.CharField(source='floor.name', read_only=True, default=None)
     devices = serializers.SerializerMethodField()
     sensors = serializers.SerializerMethodField()
 
@@ -108,6 +121,19 @@ class RoomDetailSerializer(serializers.ModelSerializer):
             'created_at',
         ]
         read_only_fields = ['id', 'created_at', 'last_state_change']
+        extra_kwargs = {
+            'floor': {'required': False, 'allow_null': True},
+        }
+
+    def validate_room_number(self, value):
+        val = value.strip().upper()
+        instance = getattr(self, 'instance', None)
+        qs = Room.objects.filter(room_number__iexact=val)
+        if instance:
+            qs = qs.exclude(pk=instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(f"Room with number '{val}' already exists.")
+        return val
 
     def get_devices(self, obj):
         return [

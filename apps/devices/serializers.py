@@ -237,3 +237,38 @@ class DeviceRotateTokenResponseSerializer(serializers.Serializer):
     auth_token = serializers.CharField(help_text="One-time plaintext secret token for device MQTT/HTTP authentication.")
     message = serializers.CharField()
 
+
+class RelayChannelCreateUpdateSerializer(serializers.ModelSerializer):
+    channel_index = serializers.IntegerField(required=True, min_value=1)
+    label = serializers.CharField(required=True, max_length=128)
+
+    class Meta:
+        model = RelayChannel
+        fields = [
+            'id',
+            'channel_index',
+            'label',
+            'is_on',
+            'power_watts',
+            'is_controllable',
+            'safety_locked',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'is_on', 'power_watts', 'updated_at']
+
+    def validate_channel_index(self, value):
+        device = self.context.get('device')
+        if not device:
+            return value
+
+        query = device.channels.filter(channel_index=value)
+        if self.instance:
+            query = query.exclude(id=self.instance.id)
+
+        if query.exists():
+            raise serializers.ValidationError(
+                f"Relay channel #{value} is already configured on this controller ({device.name})."
+            )
+        return value
+
+

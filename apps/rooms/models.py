@@ -39,9 +39,9 @@ class OccupancyStateChoices(models.TextChoices):
     IDLE_TRANSITION = 'IDLE_TRANSITION', 'Idle Transition'
 
 class Room(models.Model):
-    floor = models.ForeignKey(Floor, on_delete=models.CASCADE, related_name='rooms')
+    floor = models.ForeignKey(Floor, on_delete=models.SET_NULL, null=True, blank=True, related_name='rooms')
     name = models.CharField(max_length=128, db_index=True)
-    room_number = models.CharField(max_length=32, db_index=True)
+    room_number = models.CharField(max_length=32, unique=True, db_index=True)
     room_type = models.CharField(max_length=32, choices=RoomTypeChoices.choices, default=RoomTypeChoices.CLASSROOM)
     occupancy_state = models.CharField(
         max_length=32,
@@ -57,7 +57,6 @@ class Room(models.Model):
 
     class Meta:
         db_table = 'rooms'
-        unique_together = ('floor', 'room_number')
         ordering = ['room_number']
 
     def __str__(self):
