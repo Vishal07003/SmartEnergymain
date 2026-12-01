@@ -5,9 +5,9 @@ from apps.rooms.models import Room
 from apps.telemetry.models import TelemetryReading, DeviceHeartbeat
 
 class SensorListSerializer(serializers.ModelSerializer):
-    room_number = serializers.CharField(source='room.room_number', read_only=True)
-    room_name = serializers.CharField(source='room.name', read_only=True)
-    building_code = serializers.CharField(source='room.floor.building.code', read_only=True)
+    room_number = serializers.CharField(source='room.room_number', read_only=True, default=None)
+    room_name = serializers.CharField(source='room.name', read_only=True, default=None)
+    building_code = serializers.CharField(source='room.floor.building.code', read_only=True, default=None)
     device_hardware_id = serializers.CharField(source='device.hardware_id', read_only=True, default=None)
     latest_reading = serializers.SerializerMethodField()
 
@@ -41,11 +41,11 @@ class SensorListSerializer(serializers.ModelSerializer):
 
 
 class SensorDetailSerializer(serializers.ModelSerializer):
-    room_number = serializers.CharField(source='room.room_number', read_only=True)
-    room_name = serializers.CharField(source='room.name', read_only=True)
-    floor_level = serializers.IntegerField(source='room.floor.level', read_only=True)
-    building_code = serializers.CharField(source='room.floor.building.code', read_only=True)
-    building_name = serializers.CharField(source='room.floor.building.name', read_only=True)
+    room_number = serializers.CharField(source='room.room_number', read_only=True, default=None)
+    room_name = serializers.CharField(source='room.name', read_only=True, default=None)
+    floor_level = serializers.IntegerField(source='room.floor.level', read_only=True, default=None)
+    building_code = serializers.CharField(source='room.floor.building.code', read_only=True, default=None)
+    building_name = serializers.CharField(source='room.floor.building.name', read_only=True, default=None)
     device_hardware_id = serializers.CharField(source='device.hardware_id', read_only=True, default=None)
     device_name = serializers.CharField(source='device.name', read_only=True, default=None)
     latest_reading = serializers.SerializerMethodField()
@@ -115,9 +115,9 @@ class SensorCreateUpdateSerializer(serializers.ModelSerializer):
 
 
 class TelemetryReadingSerializer(serializers.ModelSerializer):
-    sensor_type = serializers.CharField(source='sensor.sensor_type', read_only=True)
-    unit = serializers.CharField(source='sensor.unit_of_measurement', read_only=True)
-    room_number = serializers.CharField(source='sensor.room.room_number', read_only=True)
+    sensor_type = serializers.CharField(source='sensor.sensor_type', read_only=True, default=None)
+    unit = serializers.CharField(source='sensor.unit_of_measurement', read_only=True, default=None)
+    room_number = serializers.CharField(source='sensor.room.room_number', read_only=True, default=None)
     device_hardware_id = serializers.CharField(source='sensor.device.hardware_id', read_only=True, default=None)
 
     class Meta:

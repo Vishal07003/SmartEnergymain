@@ -1,4 +1,5 @@
 from datetime import timedelta
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 from apps.devices.models import Device, RelayChannel, DeviceTypeChoices, DeviceStatusChoices
@@ -181,18 +182,55 @@ class DeviceCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"Device with Hardware ID '{value}' is already registered.")
         return value
 
+    def validate_room(self, value):
+        if not value.is_active:
+            raise serializers.ValidationError("Cannot assign device to an inactive room.")
+        if Device.objects.filter(room=value).exists():
+            raise serializers.ValidationError(
+                f"Room '{value.room_number}' already has an assigned controller. Only one controller per room is permitted."
+            )
+        return value
+
+    def validate_channels(self, value):
+        seen_indices = set()
+        for idx, ch in enumerate(value):
+            if not isinstance(ch, dict):
+                raise serializers.ValidationError(f"Channel definition at index {idx} must be an object.")
+            raw_ch_idx = ch.get('channel_index', 1)
+            try:
+                ch_idx = int(raw_ch_idx)
+            except (TypeError, ValueError):
+                raise serializers.ValidationError(f"Invalid channel_index '{raw_ch_idx}'. Must be a positive integer.")
+            if ch_idx < 1:
+                raise serializers.ValidationError(f"channel_index must be >= 1 (got {ch_idx}).")
+            if ch_idx in seen_indices:
+                raise serializers.ValidationError(f"Duplicate channel_index {ch_idx} in channels payload.")
+            seen_indices.add(ch_idx)
+        return value
+
     def create(self, validated_data):
         channels_data = validated_data.pop('channels', [])
-        device = Device.objects.create(**validated_data)
-        for ch in channels_data:
-            RelayChannel.objects.create(
-                device=device,
-                channel_index=ch.get('channel_index', 1),
-                label=ch.get('label', f"Channel {ch.get('channel_index', 1)}"),
-                is_on=ch.get('is_on', False),
-                is_controllable=ch.get('is_controllable', True),
-                safety_locked=ch.get('safety_locked', False),
-            )
+        room = validated_data['room']
+
+        with transaction.atomic():
+            locked_room = Room.objects.select_for_update().get(id=room.id)
+            if Device.objects.filter(room=locked_room).exists():
+                raise serializers.ValidationError({
+                    'room': f"Room '{locked_room.room_number}' already has an assigned controller. Only one controller per room is permitted."
+                })
+
+            device = Device.objects.create(**validated_data)
+            for ch in channels_data:
+                ch_idx = int(ch.get('channel_index', 1))
+                label = str(ch.get('label') or f"Channel {ch_idx}").strip() or f"Channel {ch_idx}"
+                RelayChannel.objects.create(
+                    device=device,
+                    channel_index=ch_idx,
+                    label=label,
+                    is_on=bool(ch.get('is_on', False)),
+                    is_controllable=bool(ch.get('is_controllable', True)),
+                    safety_locked=bool(ch.get('safety_locked', False)),
+                )
         return device
 
 
@@ -206,6 +244,15 @@ class AssignRoomSerializer(serializers.Serializer):
             raise serializers.ValidationError(f"Room with ID {value} does not exist.")
         if not room.is_active:
             raise serializers.ValidationError("Cannot assign device to an inactive room.")
+
+        device = self.context.get('device')
+        qs = Device.objects.filter(room=room)
+        if device is not None:
+            qs = qs.exclude(id=device.id)
+        if qs.exists():
+            raise serializers.ValidationError(
+                f"Room '{room.room_number}' already has an assigned controller. Only one controller per room is permitted."
+            )
         return value
 
 

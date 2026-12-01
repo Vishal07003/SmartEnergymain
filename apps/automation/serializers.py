@@ -11,9 +11,9 @@ from apps.rooms.models import Room
 from apps.devices.models import Device, RelayChannel
 
 class AutomationRuleSerializer(serializers.ModelSerializer):
-    room_number = serializers.CharField(source='room.room_number', read_only=True)
-    building_code = serializers.CharField(source='room.floor.building.code', read_only=True)
-    device_hardware_id = serializers.CharField(source='device.hardware_id', read_only=True)
+    room_number = serializers.CharField(source='room.room_number', read_only=True, default=None)
+    building_code = serializers.CharField(source='room.floor.building.code', read_only=True, default=None)
+    device_hardware_id = serializers.CharField(source='device.hardware_id', read_only=True, default=None)
     channel_index = serializers.IntegerField(source='channel.channel_index', read_only=True, default=None)
     channel_label = serializers.CharField(source='channel.label', read_only=True, default=None)
 

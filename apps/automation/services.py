@@ -1,6 +1,8 @@
 from datetime import timedelta
 from typing import Optional, List, Dict, Any
+from django.db import transaction
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 from apps.automation.models import (
     AutomationRule,
     AutomationLog,
@@ -21,6 +23,73 @@ class AutomationExecutionEngine:
     Decoupled, verifiable automation execution service.
     Can be invoked on-demand via API or attached to periodic cron/Celery workers.
     """
+
+    @classmethod
+    def dispatch_manual_command(
+        cls,
+        device: Device,
+        channel: RelayChannel,
+        target_state: bool,
+        user: Any,
+        reason: str = '',
+    ) -> Dict[str, Any]:
+        """
+        Shared manual command workflow: validates live online status, channel controllability,
+        and safety locks, then atomically persists DeviceCommand and AutomationLog.
+        """
+        live_status = compute_live_device_status(device)
+        if live_status != 'ONLINE':
+            raise ValidationError({
+                'device': f"Cannot queue command: device '{device.hardware_id}' is currently {live_status}."
+            })
+
+        if not channel.is_controllable:
+            raise ValidationError({
+                'channel_index': f"Channel #{channel.channel_index} is non-controllable."
+            })
+
+        if channel.safety_locked:
+            raise ValidationError({
+                'channel_index': f"Channel #{channel.channel_index} is safety-locked. Command rejected for physical safety."
+            })
+
+        username = getattr(user, 'username', 'system')
+        with transaction.atomic():
+            cmd = DeviceCommand.objects.create(
+                device=device,
+                channel=channel,
+                source=CommandSourceChoices.MANUAL,
+                issued_by=user if getattr(user, 'is_authenticated', False) else None,
+                target_state=target_state,
+                status=CommandStatusChoices.QUEUED,
+                payload={
+                    'reason': reason,
+                    'requested_by': username,
+                },
+            )
+
+            AutomationLog.objects.create(
+                device=device,
+                room=device.room,
+                command=cmd,
+                action_taken=f"MANUAL_{'ON' if target_state else 'OFF'}",
+                trigger_condition="MANUAL_DISPATCH",
+                execution_result='COMMAND_QUEUED',
+                details=f"User '{username}' dispatched manual {'ON' if target_state else 'OFF'} on Ch#{channel.channel_index}.",
+            )
+
+        return {
+            "command_id": str(cmd.command_id),
+            "device_hardware_id": device.hardware_id,
+            "channel_index": channel.channel_index,
+            "requested_state": "ON" if target_state else "OFF",
+            "current_reported_state": "ON" if channel.is_on else "OFF",
+            "status": "QUEUED_FOR_DEVICE",
+            "hardware_ack_received": False,
+            "message": "Command validated and queued for ESP32 dispatch. Confirmed state will update upon hardware ACK.",
+            "dispatched_by": username,
+            "timestamp": cmd.created_at.isoformat(),
+        }
 
     @classmethod
     def evaluate_rule(cls, rule: AutomationRule, force: bool = False) -> Optional[AutomationLog]:

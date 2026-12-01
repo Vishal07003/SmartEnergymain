@@ -193,41 +193,14 @@ class ManualDeviceControlView(APIView):
         target_state = serializer.validated_data['target_state']
         reason = serializer.validated_data.get('reason', '')
 
-        cmd = DeviceCommand.objects.create(
+        result = AutomationExecutionEngine.dispatch_manual_command(
             device=device,
             channel=channel,
-            source=CommandSourceChoices.MANUAL,
-            issued_by=request.user,
             target_state=target_state,
-            status=CommandStatusChoices.QUEUED,
-            payload={
-                'reason': reason,
-                'requested_by': request.user.username
-            }
+            user=request.user,
+            reason=reason,
         )
-
-        AutomationLog.objects.create(
-            device=device,
-            room=device.room,
-            command=cmd,
-            action_taken=f"MANUAL_{'ON' if target_state else 'OFF'}",
-            trigger_condition="MANUAL_DISPATCH",
-            execution_result='COMMAND_QUEUED',
-            details=f"User '{request.user.username}' dispatched manual {'ON' if target_state else 'OFF'} on Ch#{channel.channel_index}."
-        )
-
-        return Response({
-            "command_id": cmd.command_id,
-            "device_hardware_id": device.hardware_id,
-            "channel_index": channel.channel_index,
-            "requested_state": "ON" if target_state else "OFF",
-            "current_reported_state": "ON" if channel.is_on else "OFF",
-            "status": "QUEUED_FOR_DEVICE",
-            "hardware_ack_received": False,
-            "message": "Manual command accepted and queued for ESP32 dispatch. Confirmed state will update upon hardware ACK.",
-            "dispatched_by": request.user.username,
-            "timestamp": cmd.created_at.isoformat()
-        }, status=status.HTTP_202_ACCEPTED)
+        return Response(result, status=status.HTTP_202_ACCEPTED)
 
 
 @extend_schema_view(
