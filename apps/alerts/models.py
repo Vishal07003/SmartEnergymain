@@ -32,7 +32,7 @@ class AIAlert(models.Model):
         default=AlertCategoryChoices.ENERGY_WASTE,
         db_index=True
     )
-    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='alerts')
+    room = models.ForeignKey(Room, on_delete=models.SET_NULL, null=True, blank=True, related_name='alerts')
     device = models.ForeignKey(Device, on_delete=models.SET_NULL, null=True, blank=True, related_name='alerts')
     description = models.TextField()
     possible_reason = models.TextField(blank=True)
@@ -57,4 +57,5 @@ class AIAlert(models.Model):
         ordering = ['-timestamp']
 
     def __str__(self):
-        return f'[{self.severity}] {self.title} - {self.room.room_number}'
+        room_ref = self.room.room_number if self.room else 'Archived Room'
+        return f'[{self.severity}] {self.title} - {room_ref}'
