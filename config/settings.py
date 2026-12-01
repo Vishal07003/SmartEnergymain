@@ -1,6 +1,8 @@
 import os
+import sys
 from pathlib import Path
 from datetime import timedelta
+from django.core.exceptions import ImproperlyConfigured
 from decouple import config, Csv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -150,6 +152,13 @@ REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    'NUM_PROXIES': config('DRF_NUM_PROXIES', default=0, cast=int),
+    'DEFAULT_THROTTLE_RATES': {
+        'auth_forgot_password': config('THROTTLE_FORGOT_PASSWORD', default='5/hour'),
+        'auth_register': config('THROTTLE_REGISTER', default='10/hour'),
+        'auth_verify_email': config('THROTTLE_VERIFY_EMAIL', default='10/hour'),
+        'auth_reset_password': config('THROTTLE_RESET_PASSWORD', default='10/hour'),
+    },
 }
 
 # drf-spectacular OpenAPI 3.0 Settings
@@ -184,6 +193,32 @@ CORS_ALLOWED_ORIGINS = config(
 # Django Channels & Redis Configuration
 USE_REDIS_CHANNEL_LAYER = config('USE_REDIS_CHANNEL_LAYER', default=False, cast=bool)
 REDIS_URL = config('REDIS_URL', default='redis://127.0.0.1:6379/1')
+
+# Shared Cache Configuration (Redis for production/multi-worker; LocMem only for local dev/testing)
+USE_REDIS_CACHE = config('USE_REDIS_CACHE', default=False, cast=bool)
+CACHE_REDIS_URL = config('CACHE_REDIS_URL', default=config('REDIS_URL', default='redis://127.0.0.1:6379/2'))
+ALLOW_IN_MEMORY_CACHE = config('ALLOW_IN_MEMORY_CACHE', default=DEBUG, cast=bool)
+_IS_TEST_RUN = 'test' in sys.argv
+
+if USE_REDIS_CACHE:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': CACHE_REDIS_URL,
+        }
+    }
+elif ALLOW_IN_MEMORY_CACHE or _IS_TEST_RUN:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'smart-energy-local-cache',
+        }
+    }
+else:
+    raise ImproperlyConfigured(
+        'Production requires USE_REDIS_CACHE=True with CACHE_REDIS_URL or REDIS_URL configured. '
+        'Refusing to silently fall back to LocMemCache when DEBUG=False.'
+    )
 
 if USE_REDIS_CHANNEL_LAYER:
     CHANNEL_LAYERS = {
