@@ -1,7 +1,9 @@
 import uuid
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter, OpenApiResponse
@@ -13,6 +15,7 @@ from apps.devices.serializers import (
     DeviceListSerializer,
     DeviceDetailSerializer,
     DeviceCreateSerializer,
+    DeviceUpdateSerializer,
     RelayChannelSerializer,
     RelayChannelCreateUpdateSerializer,
     DeviceHeartbeatSerializer,
@@ -66,6 +69,8 @@ class DeviceViewSet(viewsets.ModelViewSet):
     def get_serializer_class(self):
         if self.action == 'create':
             return DeviceCreateSerializer
+        if self.action in ['update', 'partial_update']:
+            return DeviceUpdateSerializer
         if self.action == 'retrieve':
             return DeviceDetailSerializer
         return DeviceListSerializer
@@ -185,13 +190,19 @@ class DeviceViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['patch', 'post'], url_path='assign-room', permission_classes=[IsAdminOrReadOnlyStaffDevice])
     def assign_room(self, request, pk=None):
         device = self.get_object()
-        serializer = AssignRoomSerializer(data=request.data)
+        serializer = AssignRoomSerializer(data=request.data, context={'device': device})
         serializer.is_valid(raise_exception=True)
 
-        new_room = Room.objects.get(id=serializer.validated_data['room_id'])
-        old_room = device.room
-        device.room = new_room
-        device.save(update_fields=['room'])
+        new_room_id = serializer.validated_data['room_id']
+        with transaction.atomic():
+            new_room = Room.objects.select_for_update().get(id=new_room_id)
+            if Device.objects.filter(room=new_room).exclude(id=device.id).exists():
+                raise ValidationError({
+                    'room_id': f"Room '{new_room.room_number}' already has an assigned controller. Only one controller per room is permitted."
+                })
+            old_room = device.room
+            device.room = new_room
+            device.save(update_fields=['room'])
 
         return Response({
             "detail": f"Device '{device.name}' successfully reassigned to Room {new_room.room_number}.",
@@ -211,6 +222,8 @@ class DeviceViewSet(viewsets.ModelViewSet):
     )
     @action(detail=True, methods=['post'], url_path='commands', permission_classes=[CanDispatchDeviceCommand])
     def commands(self, request, pk=None):
+        from apps.automation.services import AutomationExecutionEngine
+
         device = self.get_object()
         serializer = DeviceCommandSerializer(data=request.data, context={'device': device})
         serializer.is_valid(raise_exception=True)
@@ -219,23 +232,14 @@ class DeviceViewSet(viewsets.ModelViewSet):
         target_state = serializer.validated_data['target_state']
         reason = serializer.validated_data.get('reason', '')
 
-        command_id = f"cmd_{uuid.uuid4().hex[:12]}"
-
-        # Explicit honesty guarantee:
-        # We record the command request as QUEUED / PENDING_DEVICE_ACK.
-        # We DO NOT modify channel.is_on prematurely.
-        return Response({
-            "command_id": command_id,
-            "device_hardware_id": device.hardware_id,
-            "channel_index": channel.channel_index,
-            "requested_state": "ON" if target_state else "OFF",
-            "current_reported_state": "ON" if channel.is_on else "OFF",
-            "status": "QUEUED_FOR_DEVICE",
-            "hardware_ack_received": False,
-            "message": "Command validated and queued for ESP32 MQTT dispatch. Relay state will update once physical node transmits acknowledgment.",
-            "dispatched_by": request.user.username,
-            "timestamp": timezone.now().isoformat()
-        }, status=status.HTTP_202_ACCEPTED)
+        result = AutomationExecutionEngine.dispatch_manual_command(
+            device=device,
+            channel=channel,
+            target_state=target_state,
+            user=request.user,
+            reason=reason,
+        )
+        return Response(result, status=status.HTTP_202_ACCEPTED)
 
     @extend_schema(
         summary="Rotate Device Auth Token",

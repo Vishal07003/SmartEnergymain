@@ -12,6 +12,7 @@ class EnergyReadingSerializer(serializers.ModelSerializer):
         model = EnergyReading
         fields = [
             'id',
+            'event_id',
             'room',
             'room_number',
             'building_code',
@@ -29,6 +30,13 @@ class EnergyReadingSerializer(serializers.ModelSerializer):
 
 
 class EnergyReadingIngestSerializer(serializers.Serializer):
+    event_id = serializers.CharField(
+        required=True,
+        max_length=128,
+        allow_blank=False,
+        trim_whitespace=True,
+        help_text="Unique device-generated event/reading ID for idempotent ingestion."
+    )
     room_id = serializers.IntegerField(required=True)
     device_hardware_id = serializers.CharField(required=False, allow_null=True, default=None)
     voltage_volts = serializers.FloatField(required=False, default=230.0, min_value=0.0)
@@ -88,6 +96,7 @@ class DailyEnergyAggregationSerializer(serializers.ModelSerializer):
         model = DailyEnergyAggregation
         fields = [
             'id',
+            'event_id',
             'room',
             'room_number',
             'building_code',

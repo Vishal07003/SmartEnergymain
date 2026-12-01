@@ -152,6 +152,67 @@ class DeviceDetailSerializer(serializers.ModelSerializer):
         return DeviceHeartbeatSerializer(latest).data
 
 
+def validate_room_assignment(room: Room, exclude_device: Device = None, field_name: str = 'room') -> Room:
+    """
+    Shared validator enforcing active-room and one-controller-per-room rules.
+    """
+    if not room.is_active:
+        raise serializers.ValidationError("Cannot assign device to an inactive room.")
+    qs = Device.objects.filter(room=room)
+    if exclude_device is not None:
+        qs = qs.exclude(id=exclude_device.id)
+    if qs.exists():
+        raise serializers.ValidationError(
+            f"Room '{room.room_number}' already has an assigned controller. Only one controller per room is permitted."
+        )
+    return room
+
+
+class DeviceUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Device
+        fields = [
+            'id',
+            'name',
+            'hardware_id',
+            'device_type',
+            'status',
+            'mac_address',
+            'ip_address',
+            'firmware_version',
+            'automation_enabled',
+            'uptime_hours',
+            'wifi_rssi',
+            'room',
+            'last_communication_time',
+            'created_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'last_communication_time']
+
+    def validate_hardware_id(self, value):
+        qs = Device.objects.filter(hardware_id__iexact=value)
+        if self.instance is not None:
+            qs = qs.exclude(id=self.instance.id)
+        if qs.exists():
+            raise serializers.ValidationError(f"Device with Hardware ID '{value}' is already registered.")
+        return value
+
+    def validate_room(self, value):
+        return validate_room_assignment(value, exclude_device=self.instance)
+
+    def update(self, instance, validated_data):
+        new_room = validated_data.get('room')
+        if new_room is not None and new_room.id != instance.room_id:
+            with transaction.atomic():
+                locked_room = Room.objects.select_for_update().get(id=new_room.id)
+                try:
+                    validate_room_assignment(locked_room, exclude_device=instance)
+                except serializers.ValidationError as exc:
+                    raise serializers.ValidationError({'room': exc.detail})
+                return super().update(instance, validated_data)
+        return super().update(instance, validated_data)
+
+
 class DeviceCreateSerializer(serializers.ModelSerializer):
     channels = serializers.ListField(
         child=serializers.DictField(),
@@ -183,13 +244,7 @@ class DeviceCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate_room(self, value):
-        if not value.is_active:
-            raise serializers.ValidationError("Cannot assign device to an inactive room.")
-        if Device.objects.filter(room=value).exists():
-            raise serializers.ValidationError(
-                f"Room '{value.room_number}' already has an assigned controller. Only one controller per room is permitted."
-            )
-        return value
+        return validate_room_assignment(value)
 
     def validate_channels(self, value):
         seen_indices = set()
@@ -242,18 +297,8 @@ class AssignRoomSerializer(serializers.Serializer):
             room = Room.objects.get(id=value)
         except Room.DoesNotExist:
             raise serializers.ValidationError(f"Room with ID {value} does not exist.")
-        if not room.is_active:
-            raise serializers.ValidationError("Cannot assign device to an inactive room.")
-
         device = self.context.get('device')
-        qs = Device.objects.filter(room=room)
-        if device is not None:
-            qs = qs.exclude(id=device.id)
-        if qs.exists():
-            raise serializers.ValidationError(
-                f"Room '{room.room_number}' already has an assigned controller. Only one controller per room is permitted."
-            )
-        return value
+        return validate_room_assignment(room, exclude_device=device).id
 
 
 class DeviceCommandSerializer(serializers.Serializer):
