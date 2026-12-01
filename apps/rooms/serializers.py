@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers
 from apps.rooms.models import Building, Floor, Room, RoomTypeChoices, OccupancyStateChoices
 
@@ -50,6 +51,9 @@ class RoomListSerializer(serializers.ModelSerializer):
     floor_name = serializers.CharField(source='floor.name', read_only=True, default=None)
     devices_count = serializers.IntegerField(source='devices.count', read_only=True)
     sensors_count = serializers.IntegerField(source='sensors.count', read_only=True)
+    live_power_watts = serializers.SerializerMethodField()
+    today_energy_kwh = serializers.SerializerMethodField()
+    active_appliances_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Room
@@ -70,6 +74,9 @@ class RoomListSerializer(serializers.ModelSerializer):
             'is_active',
             'devices_count',
             'sensors_count',
+            'live_power_watts',
+            'today_energy_kwh',
+            'active_appliances_count',
             'last_state_change',
             'created_at',
         ]
@@ -88,6 +95,27 @@ class RoomListSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"Room with number '{val}' already exists.")
         return val
 
+    def get_live_power_watts(self, obj):
+        from apps.devices.serializers import compute_live_device_status
+        total = 0.0
+        for dev in obj.devices.prefetch_related('channels', 'heartbeats').all():
+            if compute_live_device_status(dev) == 'ONLINE':
+                total += sum(ch.power_watts for ch in dev.channels.all() if ch.is_on)
+        return round(total, 1)
+
+    def get_today_energy_kwh(self, obj):
+        today = timezone.now().date()
+        agg = obj.daily_aggregations.filter(date=today).first()
+        return round(agg.total_kwh, 2) if agg else 0.0
+
+    def get_active_appliances_count(self, obj):
+        from apps.devices.serializers import compute_live_device_status
+        count = 0
+        for dev in obj.devices.prefetch_related('channels', 'heartbeats').all():
+            if compute_live_device_status(dev) == 'ONLINE':
+                count += sum(1 for ch in dev.channels.all() if ch.is_on)
+        return count
+
 
 class RoomDetailSerializer(serializers.ModelSerializer):
     building_id = serializers.IntegerField(source='floor.building.id', read_only=True, default=None)
@@ -97,6 +125,9 @@ class RoomDetailSerializer(serializers.ModelSerializer):
     floor_name = serializers.CharField(source='floor.name', read_only=True, default=None)
     devices = serializers.SerializerMethodField()
     sensors = serializers.SerializerMethodField()
+    live_power_watts = serializers.SerializerMethodField()
+    today_energy_kwh = serializers.SerializerMethodField()
+    active_appliances_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Room
@@ -117,6 +148,9 @@ class RoomDetailSerializer(serializers.ModelSerializer):
             'is_active',
             'devices',
             'sensors',
+            'live_power_watts',
+            'today_energy_kwh',
+            'active_appliances_count',
             'last_state_change',
             'created_at',
         ]
@@ -160,4 +194,25 @@ class RoomDetailSerializer(serializers.ModelSerializer):
             }
             for sensor in obj.sensors.all()
         ]
+
+    def get_live_power_watts(self, obj):
+        from apps.devices.serializers import compute_live_device_status
+        total = 0.0
+        for dev in obj.devices.prefetch_related('channels', 'heartbeats').all():
+            if compute_live_device_status(dev) == 'ONLINE':
+                total += sum(ch.power_watts for ch in dev.channels.all() if ch.is_on)
+        return round(total, 1)
+
+    def get_today_energy_kwh(self, obj):
+        today = timezone.now().date()
+        agg = obj.daily_aggregations.filter(date=today).first()
+        return round(agg.total_kwh, 2) if agg else 0.0
+
+    def get_active_appliances_count(self, obj):
+        from apps.devices.serializers import compute_live_device_status
+        count = 0
+        for dev in obj.devices.prefetch_related('channels', 'heartbeats').all():
+            if compute_live_device_status(dev) == 'ONLINE':
+                count += sum(1 for ch in dev.channels.all() if ch.is_on)
+        return count
 
