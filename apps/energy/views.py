@@ -1,4 +1,5 @@
 from datetime import timedelta
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.db.models import Sum, Avg, Max, Count
 from django.db.models.functions import TruncHour
@@ -93,6 +94,7 @@ class EnergyIngestView(APIView):
         )
         serializer.is_valid(raise_exception=True)
 
+        event_id = serializer.validated_data['event_id']
         room = serializer.validated_data['room_instance']
         device = serializer.validated_data['device_instance']
         voltage = serializer.validated_data['voltage_volts']
@@ -102,20 +104,73 @@ class EnergyIngestView(APIView):
         frequency = serializer.validated_data['frequency_hz']
         energy_kwh = serializer.validated_data['energy_kwh']
 
-        reading = EnergyReading.objects.create(
-            room=room,
-            device=device,
-            voltage_volts=voltage,
-            current_amps=current,
-            active_power_watts=active_power,
-            power_factor=pf,
-            frequency_hz=frequency,
-            energy_kwh=energy_kwh
-        )
+        with transaction.atomic():
+            existing = EnergyReading.objects.filter(event_id=event_id).select_related('room').first()
+            if existing:
+                return Response({
+                    "status": "DUPLICATE_EVENT_IGNORED",
+                    "message": f"Energy reading event '{event_id}' was already recorded; daily aggregation unchanged.",
+                    "reading_id": existing.id,
+                    "event_id": existing.event_id,
+                    "room_number": existing.room.room_number if existing.room else None,
+                }, status=status.HTTP_200_OK)
+
+            try:
+                with transaction.atomic():
+                    reading = EnergyReading.objects.create(
+                        event_id=event_id,
+                        room=room,
+                        device=device,
+                        voltage_volts=voltage,
+                        current_amps=current,
+                        active_power_watts=active_power,
+                        power_factor=pf,
+                        frequency_hz=frequency,
+                        energy_kwh=energy_kwh
+                    )
+            except IntegrityError:
+                existing = EnergyReading.objects.select_related('room').get(event_id=event_id)
+                return Response({
+                    "status": "DUPLICATE_EVENT_IGNORED",
+                    "message": f"Energy reading event '{event_id}' was already recorded; daily aggregation unchanged.",
+                    "reading_id": existing.id,
+                    "event_id": existing.event_id,
+                    "room_number": existing.room.room_number if existing.room else None,
+                }, status=status.HTTP_200_OK)
+
+            local_date = timezone.localdate(reading.timestamp)
+            try:
+                agg = DailyEnergyAggregation.objects.select_for_update().get(
+                    room=room,
+                    date=local_date,
+                )
+            except DailyEnergyAggregation.DoesNotExist:
+                try:
+                    with transaction.atomic():
+                        agg = DailyEnergyAggregation.objects.create(
+                            room=room,
+                            date=local_date,
+                            total_kwh=0.0,
+                            peak_power_watts=0.0,
+                            wasted_kwh_estimate=0.0,
+                            saved_kwh_estimate=0.0,
+                        )
+                except IntegrityError:
+                    agg = DailyEnergyAggregation.objects.select_for_update().get(
+                        room=room,
+                        date=local_date,
+                    )
+
+            agg.total_kwh = round((agg.total_kwh or 0.0) + energy_kwh, 4)
+            agg.peak_power_watts = max(agg.peak_power_watts or 0.0, active_power)
+            if room.occupancy_state == 'EMPTY' and energy_kwh > 0:
+                agg.wasted_kwh_estimate = round((agg.wasted_kwh_estimate or 0.0) + energy_kwh, 4)
+            agg.save(update_fields=['total_kwh', 'peak_power_watts', 'wasted_kwh_estimate'])
 
         return Response({
             "status": "RECORDED",
             "reading_id": reading.id,
+            "event_id": reading.event_id,
             "room_number": room.room_number,
             "active_power_watts": reading.active_power_watts,
             "timestamp": reading.timestamp.isoformat()
@@ -141,9 +196,12 @@ class EnergySummaryAnalyticsView(APIView):
     def get(self, request):
         building_id = request.query_params.get('building_id')
         room_id = request.query_params.get('room_id')
-        days = max(1, int(request.query_params.get('days', 7)))
+        try:
+            days = max(1, int(request.query_params.get('days', 7)))
+        except (TypeError, ValueError):
+            return Response({"detail": "Invalid 'days' query parameter; must be an integer."}, status=status.HTTP_400_BAD_REQUEST)
 
-        today = timezone.now().date()
+        today = timezone.localdate()
         start_date = today - timedelta(days=days - 1)
         queryset = DailyEnergyAggregation.objects.filter(date__gte=start_date)
 

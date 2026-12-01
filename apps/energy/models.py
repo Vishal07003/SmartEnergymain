@@ -3,6 +3,14 @@ from apps.rooms.models import Room
 from apps.devices.models import Device
 
 class EnergyReading(models.Model):
+    event_id = models.CharField(
+        max_length=128,
+        null=True,
+        blank=True,
+        unique=True,
+        db_index=True,
+        help_text="Device-generated unique idempotency key for this energy reading event."
+    )
     room = models.ForeignKey(Room, on_delete=models.SET_NULL, null=True, blank=True, related_name='energy_readings')
     device = models.ForeignKey(Device, on_delete=models.SET_NULL, null=True, blank=True, related_name='energy_readings')
     voltage_volts = models.FloatField(default=230.0)
