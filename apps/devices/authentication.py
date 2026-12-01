@@ -10,10 +10,14 @@ class DevicePrincipal:
         self.device = device
         self.id = device.id
         self.hardware_id = device.hardware_id
+        self.username = device.hardware_id
         self.is_authenticated = True
         self.is_active = True
         self.is_staff = False
         self.is_superuser = False
+
+    def get_username(self) -> str:
+        return self.username
 
     def __str__(self):
         return f"Device({self.hardware_id})"

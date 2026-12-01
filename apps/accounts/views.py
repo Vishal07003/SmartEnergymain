@@ -191,15 +191,19 @@ class ForgotPasswordView(APIView):
 
         email = serializer.validated_data['email'].strip().lower()
 
-        # Rate-limit OTP requests regardless of whether the email is registered
+        # Atomic per-email rate limit regardless of whether the email is registered
         rate_key = f"pwd_reset_req_count_{email}"
-        req_count = cache.get(rate_key, 0)
-        if req_count >= OTP_MAX_REQUESTS_PER_WINDOW:
+        if cache.get(rate_key, 0) >= OTP_MAX_REQUESTS_PER_WINDOW:
             return Response(
                 {"detail": "Too many password reset requests. Please try again later."},
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
-        cache.set(rate_key, req_count + 1, timeout=OTP_EXPIRY_SECONDS)
+        new_req_count = _atomic_increment_counter(rate_key, OTP_EXPIRY_SECONDS)
+        if new_req_count > OTP_MAX_REQUESTS_PER_WINDOW:
+            return Response(
+                {"detail": "Too many password reset requests. Please try again later."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
 
         user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user:
@@ -238,6 +242,8 @@ class ResetPasswordConfirmView(APIView):
     Sets new password using verified 6-digit OTP code with brute-force attempt limits.
     """
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_reset_password'
     serializer_class = PasswordResetConfirmSerializer
 
     @extend_schema(
@@ -280,7 +286,9 @@ class ResetPasswordConfirmView(APIView):
             is_valid = True
 
         if not is_valid:
-            cache.set(attempts_key, attempts + 1, timeout=OTP_EXPIRY_SECONDS)
+            new_attempts = _atomic_increment_counter(attempts_key, OTP_EXPIRY_SECONDS)
+            if new_attempts >= OTP_MAX_VERIFY_ATTEMPTS:
+                cache.delete(cache_key)
             return Response(
                 {"detail": "Invalid or expired verification code. Please request a new code."},
                 status=status.HTTP_400_BAD_REQUEST

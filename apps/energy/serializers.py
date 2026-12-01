@@ -59,8 +59,9 @@ class EnergyReadingIngestSerializer(serializers.Serializer):
                     'device_hardware_id': f"Authenticated device '{auth_device.hardware_id}' does not match payload device_hardware_id."
                 })
             if auth_device.room_id != room.id:
+                assigned_room = auth_device.room.room_number if auth_device.room else 'Unassigned'
                 raise serializers.ValidationError({
-                    'room_id': f"Device '{auth_device.hardware_id}' is assigned to room {auth_device.room.room_number}, not {room.room_number}."
+                    'room_id': f"Device '{auth_device.hardware_id}' is assigned to room {assigned_room}, not {room.room_number}."
                 })
             attrs['device_instance'] = auth_device
         elif hw_id:

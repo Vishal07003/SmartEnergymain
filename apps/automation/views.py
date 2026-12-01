@@ -1,4 +1,5 @@
 import uuid
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import viewsets, status, filters
 from rest_framework.views import APIView
@@ -90,35 +91,81 @@ class DeviceCommandViewSet(viewsets.ReadOnlyModelViewSet):
         reported_state = serializer.validated_data['reported_state']
         notes = serializer.validated_data.get('hardware_notes', '')
 
-        try:
-            command = DeviceCommand.objects.select_related('channel', 'device').get(command_id=cmd_id)
-        except DeviceCommand.DoesNotExist:
-            return Response({"detail": f"Command '{cmd_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
+        terminal_statuses = {
+            CommandStatusChoices.ACKNOWLEDGED,
+            CommandStatusChoices.FAILED,
+            CommandStatusChoices.EXPIRED,
+        }
 
-        if command.device_id != request.auth.id:
-            return Response(
-                {"detail": "Authenticated device is not authorized to acknowledge commands for another device."},
-                status=status.HTTP_403_FORBIDDEN,
+        with transaction.atomic():
+            try:
+                command = (
+                    DeviceCommand.objects.select_for_update()
+                    .select_related('device', 'channel')
+                    .get(command_id=cmd_id)
+                )
+            except DeviceCommand.DoesNotExist:
+                return Response({"detail": f"Command '{cmd_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
+
+            if command.device_id != request.auth.id:
+                return Response(
+                    {"detail": "Authenticated device is not authorized to acknowledge commands for another device."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if command.status in terminal_statuses:
+                return Response(
+                    {
+                        "detail": f"Command '{cmd_id}' is already in terminal state '{command.status}' and cannot be re-acknowledged.",
+                        "command_id": command.command_id,
+                        "status": command.status,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            channel = RelayChannel.objects.select_for_update().get(id=command.channel_id)
+            now = timezone.now()
+
+            command.hardware_ack_at = now
+            payload = dict(command.payload or {})
+            payload['hardware_ack_notes'] = notes
+            payload['reported_state'] = 'ON' if reported_state else 'OFF'
+            command.payload = payload
+
+            # Update channel's reported state to match what hardware actually reported
+            channel.is_on = reported_state
+            channel.save(update_fields=['is_on', 'updated_at'])
+
+            if reported_state == command.target_state:
+                command.status = CommandStatusChoices.ACKNOWLEDGED
+                command.save(update_fields=['status', 'hardware_ack_at', 'payload', 'updated_at'])
+                return Response({
+                    "status": "ACKNOWLEDGED",
+                    "command_id": command.command_id,
+                    "device_hardware_id": command.device.hardware_id,
+                    "channel_index": channel.channel_index,
+                    "confirmed_relay_state": "ON" if channel.is_on else "OFF",
+                    "ack_timestamp": command.hardware_ack_at.isoformat()
+                }, status=status.HTTP_200_OK)
+
+            # Hardware reported a state that differs from requested target_state
+            expected_str = 'ON' if command.target_state else 'OFF'
+            reported_str = 'ON' if reported_state else 'OFF'
+            command.status = CommandStatusChoices.FAILED
+            command.failure_reason = (
+                f"Hardware reported state {reported_str} does not match requested target state {expected_str}."
+                + (f" {notes}" if notes else "")
             )
-
-        command.status = CommandStatusChoices.ACKNOWLEDGED
-        command.hardware_ack_at = timezone.now()
-        command.payload['hardware_ack_notes'] = notes
-        command.save(update_fields=['status', 'hardware_ack_at', 'payload'])
-
-        # Now and only now update the database relay channel state
-        channel = command.channel
-        channel.is_on = reported_state
-        channel.save(update_fields=['is_on', 'updated_at'])
-
-        return Response({
-            "status": "ACKNOWLEDGED",
-            "command_id": command.command_id,
-            "device_hardware_id": command.device.hardware_id,
-            "channel_index": channel.channel_index,
-            "confirmed_relay_state": "ON" if channel.is_on else "OFF",
-            "ack_timestamp": command.hardware_ack_at.isoformat()
-        }, status=status.HTTP_200_OK)
+            command.save(update_fields=['status', 'failure_reason', 'hardware_ack_at', 'payload', 'updated_at'])
+            return Response({
+                "status": "FAILED",
+                "command_id": command.command_id,
+                "device_hardware_id": command.device.hardware_id,
+                "channel_index": channel.channel_index,
+                "confirmed_relay_state": reported_str,
+                "failure_reason": command.failure_reason,
+                "ack_timestamp": command.hardware_ack_at.isoformat()
+            }, status=status.HTTP_200_OK)
 
 
 class ManualDeviceControlView(APIView):
