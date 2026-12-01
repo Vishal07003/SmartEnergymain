@@ -11,7 +11,7 @@ class SensorTypeChoices(models.TextChoices):
     CURRENT_POWER = 'CURRENT_POWER', 'Current / Power CT Clamp'
 
 class Sensor(models.Model):
-    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='sensors')
+    room = models.ForeignKey(Room, on_delete=models.SET_NULL, null=True, blank=True, related_name='sensors')
     device = models.ForeignKey(Device, on_delete=models.SET_NULL, null=True, blank=True, related_name='sensors')
     sensor_type = models.CharField(max_length=32, choices=SensorTypeChoices.choices, db_index=True)
     sensor_model = models.CharField(max_length=64, default='DHT22 / PIR-HC-SR501')
@@ -24,5 +24,6 @@ class Sensor(models.Model):
         ordering = ['room', 'sensor_type']
 
     def __str__(self):
-        return f'{self.room.room_number} - {self.sensor_type}'
+        room_ref = self.room.room_number if self.room else 'Archived Room'
+        return f'{room_ref} - {self.sensor_type}'
 

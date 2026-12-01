@@ -19,6 +19,7 @@ from apps.sensors.serializers import (
     HeartbeatIngestSerializer,
 )
 from apps.sensors.permissions import IsAdminOrReadOnlyStaffSensor, CanIngestTelemetry
+from apps.devices.authentication import DeviceTokenAuthentication, IsAuthenticatedDevice
 from apps.sensors.filters import SensorFilter, TelemetryReadingFilter
 
 @extend_schema_view(
@@ -114,9 +115,10 @@ class TelemetryReadingViewSet(viewsets.ReadOnlyModelViewSet):
 class TelemetryIngestView(APIView):
     """
     Ingest measured telemetry from authenticated ESP32 nodes or gateways.
-    Strictly verifies device-to-sensor mapping before saving.
+    Strictly verifies device-token authentication and device-to-sensor mapping before saving.
     """
-    permission_classes = [CanIngestTelemetry]
+    authentication_classes = [DeviceTokenAuthentication]
+    permission_classes = [IsAuthenticatedDevice]
 
     @extend_schema(
         summary="Ingest Sensor Telemetry",
@@ -131,6 +133,13 @@ class TelemetryIngestView(APIView):
     def post(self, request):
         serializer = TelemetryIngestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+
+        device = serializer.validated_data['device_instance']
+        if device.id != request.auth.id:
+            return Response(
+                {"detail": "Authenticated device does not match payload device_hardware_id."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         sensor = serializer.validated_data['sensor_instance']
         value = serializer.validated_data['value']
@@ -157,7 +166,8 @@ class HeartbeatIngestView(APIView):
     Ingest periodic heartbeat transmissions from ESP32 nodes.
     Prevents duplicate writes within 10 seconds to guard against transmission bursts.
     """
-    permission_classes = [CanIngestTelemetry]
+    authentication_classes = [DeviceTokenAuthentication]
+    permission_classes = [IsAuthenticatedDevice]
 
     @extend_schema(
         summary="Ingest Device Heartbeat",
@@ -174,6 +184,12 @@ class HeartbeatIngestView(APIView):
         serializer.is_valid(raise_exception=True)
 
         device = serializer.validated_data['device_instance']
+        if device.id != request.auth.id:
+            return Response(
+                {"detail": "Authenticated device does not match payload device_hardware_id."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         voltage = serializer.validated_data['voltage']
         current = serializer.validated_data['current']
         power_watts = serializer.validated_data['power_watts']
