@@ -27,6 +27,7 @@ from apps.automation.permissions import (
     IsAdminOrStaffAutomationAccess,
     CanDispatchManualControl,
 )
+from apps.devices.authentication import DeviceTokenAuthentication, IsAuthenticatedDevice
 from apps.automation.filters import (
     AutomationRuleFilter,
     DeviceCommandFilter,
@@ -74,7 +75,13 @@ class DeviceCommandViewSet(viewsets.ReadOnlyModelViewSet):
             404: OpenApiResponse(description="Command not found"),
         }
     )
-    @action(detail=False, methods=['post'], url_path='acknowledge', permission_classes=[CanDispatchManualControl])
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='acknowledge',
+        authentication_classes=[DeviceTokenAuthentication],
+        permission_classes=[IsAuthenticatedDevice],
+    )
     def acknowledge(self, request):
         serializer = CommandAcknowledgeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -87,6 +94,12 @@ class DeviceCommandViewSet(viewsets.ReadOnlyModelViewSet):
             command = DeviceCommand.objects.select_related('channel', 'device').get(command_id=cmd_id)
         except DeviceCommand.DoesNotExist:
             return Response({"detail": f"Command '{cmd_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if command.device_id != request.auth.id:
+            return Response(
+                {"detail": "Authenticated device is not authorized to acknowledge commands for another device."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         command.status = CommandStatusChoices.ACKNOWLEDGED
         command.hardware_ack_at = timezone.now()

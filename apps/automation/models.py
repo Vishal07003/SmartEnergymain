@@ -93,7 +93,7 @@ class DeviceCommand(models.Model):
 class AutomationLog(models.Model):
     rule = models.ForeignKey(AutomationRule, on_delete=models.SET_NULL, null=True, blank=True, related_name='logs')
     device = models.ForeignKey(Device, on_delete=models.CASCADE, related_name='automation_logs')
-    room = models.ForeignKey(Room, on_delete=models.CASCADE, null=True, blank=True, related_name='automation_logs')
+    room = models.ForeignKey(Room, on_delete=models.SET_NULL, null=True, blank=True, related_name='automation_logs')
     command = models.ForeignKey(DeviceCommand, on_delete=models.SET_NULL, null=True, blank=True, related_name='automation_logs')
     action_taken = models.CharField(max_length=128)
     trigger_condition = models.CharField(max_length=128, blank=True)
