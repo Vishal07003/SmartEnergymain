@@ -3,7 +3,7 @@ from apps.rooms.models import Room
 from apps.devices.models import Device
 
 class EnergyReading(models.Model):
-    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='energy_readings')
+    room = models.ForeignKey(Room, on_delete=models.SET_NULL, null=True, blank=True, related_name='energy_readings')
     device = models.ForeignKey(Device, on_delete=models.SET_NULL, null=True, blank=True, related_name='energy_readings')
     voltage_volts = models.FloatField(default=230.0)
     current_amps = models.FloatField(default=0.0)
@@ -21,10 +21,11 @@ class EnergyReading(models.Model):
         ordering = ['-timestamp']
 
     def __str__(self):
-        return f'{self.room.room_number}: {self.active_power_watts}W at {self.timestamp}'
+        room_ref = self.room.room_number if self.room else 'Archived Room'
+        return f'{room_ref}: {self.active_power_watts}W at {self.timestamp}'
 
 class DailyEnergyAggregation(models.Model):
-    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='daily_aggregations')
+    room = models.ForeignKey(Room, on_delete=models.SET_NULL, null=True, blank=True, related_name='daily_aggregations')
     date = models.DateField(db_index=True)
     total_kwh = models.FloatField(default=0.0)
     peak_power_watts = models.FloatField(default=0.0)
@@ -38,5 +39,6 @@ class DailyEnergyAggregation(models.Model):
         ordering = ['-date']
 
     def __str__(self):
-        return f'{self.room.room_number} - {self.date}: {self.total_kwh} kWh'
+        room_ref = self.room.room_number if self.room else 'Archived Room'
+        return f'{room_ref} - {self.date}: {self.total_kwh} kWh'
 

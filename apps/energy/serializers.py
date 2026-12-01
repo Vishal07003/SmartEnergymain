@@ -4,8 +4,8 @@ from apps.rooms.models import Room
 from apps.devices.models import Device
 
 class EnergyReadingSerializer(serializers.ModelSerializer):
-    room_number = serializers.CharField(source='room.room_number', read_only=True)
-    building_code = serializers.CharField(source='room.floor.building.code', read_only=True)
+    room_number = serializers.CharField(source='room.room_number', read_only=True, default=None)
+    building_code = serializers.CharField(source='room.floor.building.code', read_only=True, default=None)
     device_hardware_id = serializers.CharField(source='device.hardware_id', read_only=True, default=None)
 
     class Meta:
@@ -50,8 +50,20 @@ class EnergyReadingIngestSerializer(serializers.Serializer):
 
         attrs['room_instance'] = room
 
+        auth_device = self.context.get('authenticated_device')
         hw_id = attrs.get('device_hardware_id')
-        if hw_id:
+
+        if auth_device is not None:
+            if hw_id and hw_id != auth_device.hardware_id:
+                raise serializers.ValidationError({
+                    'device_hardware_id': f"Authenticated device '{auth_device.hardware_id}' does not match payload device_hardware_id."
+                })
+            if auth_device.room_id != room.id:
+                raise serializers.ValidationError({
+                    'room_id': f"Device '{auth_device.hardware_id}' is assigned to room {auth_device.room.room_number}, not {room.room_number}."
+                })
+            attrs['device_instance'] = auth_device
+        elif hw_id:
             try:
                 device = Device.objects.get(hardware_id=hw_id)
             except Device.DoesNotExist:
@@ -68,8 +80,8 @@ class EnergyReadingIngestSerializer(serializers.Serializer):
 
 
 class DailyEnergyAggregationSerializer(serializers.ModelSerializer):
-    room_number = serializers.CharField(source='room.room_number', read_only=True)
-    building_code = serializers.CharField(source='room.floor.building.code', read_only=True)
+    room_number = serializers.CharField(source='room.room_number', read_only=True, default=None)
+    building_code = serializers.CharField(source='room.floor.building.code', read_only=True, default=None)
 
     class Meta:
         model = DailyEnergyAggregation

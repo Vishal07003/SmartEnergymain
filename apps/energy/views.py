@@ -1,6 +1,7 @@
 from datetime import timedelta
 from django.utils import timezone
 from django.db.models import Sum, Avg, Max, Count
+from django.db.models.functions import TruncHour
 from rest_framework import viewsets, status, filters
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -18,6 +19,7 @@ from apps.energy.serializers import (
     BuildingComparisonResponseSerializer,
 )
 from apps.energy.permissions import IsAdminOrReadOnlyStaffEnergy, CanIngestEnergyReading
+from apps.devices.authentication import DeviceTokenAuthentication, IsAuthenticatedDevice
 from apps.energy.filters import EnergyReadingFilter, DailyEnergyAggregationFilter
 
 @extend_schema_view(
@@ -69,9 +71,10 @@ class DailyEnergyAggregationViewSet(viewsets.ReadOnlyModelViewSet):
 
 class EnergyIngestView(APIView):
     """
-    Ingest verified instantaneous power and electrical measurements from smart meters or CT clamps.
+    Ingest verified instantaneous power and electrical measurements from authenticated ESP32 devices.
     """
-    permission_classes = [CanIngestEnergyReading]
+    authentication_classes = [DeviceTokenAuthentication]
+    permission_classes = [IsAuthenticatedDevice]
 
     @extend_schema(
         summary="Ingest Energy Reading",
@@ -84,7 +87,10 @@ class EnergyIngestView(APIView):
         }
     )
     def post(self, request):
-        serializer = EnergyReadingIngestSerializer(data=request.data)
+        serializer = EnergyReadingIngestSerializer(
+            data=request.data,
+            context={'authenticated_device': request.auth}
+        )
         serializer.is_valid(raise_exception=True)
 
         room = serializer.validated_data['room_instance']
@@ -135,9 +141,10 @@ class EnergySummaryAnalyticsView(APIView):
     def get(self, request):
         building_id = request.query_params.get('building_id')
         room_id = request.query_params.get('room_id')
-        days = int(request.query_params.get('days', 7))
+        days = max(1, int(request.query_params.get('days', 7)))
 
-        start_date = timezone.now().date() - timedelta(days=days)
+        today = timezone.now().date()
+        start_date = today - timedelta(days=days - 1)
         queryset = DailyEnergyAggregation.objects.filter(date__gte=start_date)
 
         if building_id:
@@ -148,38 +155,117 @@ class EnergySummaryAnalyticsView(APIView):
         aggregates = queryset.aggregate(
             total_kwh=Sum('total_kwh'),
             peak_watts=Max('peak_power_watts'),
+            wasted_kwh=Sum('wasted_kwh_estimate'),
+            saved_kwh=Sum('saved_kwh_estimate'),
             rooms_count=Count('room', distinct=True)
         )
 
         total_kwh = aggregates['total_kwh'] or 0.0
         peak_watts = aggregates['peak_watts'] or 0.0
+        wasted_kwh = aggregates['wasted_kwh'] or 0.0
+        saved_kwh = aggregates['saved_kwh'] or 0.0
         rooms_count = aggregates['rooms_count'] or 0
 
         # Compute average power across hours in horizon (kW * 1000 / total_hours)
         total_hours = max(1, days * 24)
         avg_watts = (total_kwh * 1000.0) / total_hours
 
+        # Yesterday's total for day-over-day comparison
+        yesterday = today - timedelta(days=1)
+        yesterday_qs = DailyEnergyAggregation.objects.filter(date=yesterday)
+        if building_id:
+            yesterday_qs = yesterday_qs.filter(room__floor__building_id=building_id)
+        if room_id:
+            yesterday_qs = yesterday_qs.filter(room_id=room_id)
+        yesterday_kwh = yesterday_qs.aggregate(total=Sum('total_kwh'))['total'] or 0.0
+
+        # Live system power from active online devices' relay channels or latest readings
+        from apps.devices.models import Device, RelayChannel
+        from apps.devices.serializers import compute_live_device_status
+        devices_qs = Device.objects.prefetch_related('channels', 'heartbeats').all()
+        if room_id:
+            devices_qs = devices_qs.filter(room_id=room_id)
+        live_power_watts = 0.0
+        for dev in devices_qs:
+            if compute_live_device_status(dev) == 'ONLINE':
+                live_power_watts += sum(ch.power_watts for ch in dev.channels.all() if ch.is_on)
+
+        # Hourly trends for today from EnergyReading
+        readings_qs = EnergyReading.objects.filter(timestamp__date=today)
+        if building_id:
+            readings_qs = readings_qs.filter(room__floor__building_id=building_id)
+        if room_id:
+            readings_qs = readings_qs.filter(room_id=room_id)
+
+        hourly_rows = (
+            readings_qs.annotate(hour=TruncHour('timestamp'))
+            .values('hour')
+            .annotate(
+                consumption_kwh=Sum('energy_kwh'),
+                average_power_watts=Avg('active_power_watts'),
+            )
+            .order_by('hour')
+        )
+        max_hourly_kwh = max((r['consumption_kwh'] or 0.0 for r in hourly_rows), default=0.0)
+        hourly_trends = [
+            {
+                'hour': timezone.localtime(r['hour']).strftime('%H:00') if r['hour'] else '00:00',
+                'consumption_kwh': round(r['consumption_kwh'] or 0.0, 2),
+                'average_power_watts': round(r['average_power_watts'] or 0.0, 2),
+                'is_peak': bool(max_hourly_kwh > 0 and (r['consumption_kwh'] or 0.0) >= max_hourly_kwh * 0.85),
+            }
+            for r in hourly_rows
+        ]
+
+        # Daily trends across the evaluated window
+        daily_rows = (
+            queryset.values('date')
+            .annotate(
+                total_kwh=Sum('total_kwh'),
+                peak_power_watts=Max('peak_power_watts'),
+            )
+            .order_by('date')
+        )
+        max_daily_kwh = max((r['total_kwh'] or 0.0 for r in daily_rows), default=0.0)
+        daily_trends = [
+            {
+                'date': str(r['date']),
+                'label': r['date'].strftime('%b %d'),
+                'total_kwh': round(r['total_kwh'] or 0.0, 2),
+                'peak_power_watts': round(r['peak_power_watts'] or 0.0, 2),
+                'is_peak': bool(max_daily_kwh > 0 and (r['total_kwh'] or 0.0) >= max_daily_kwh * 0.85),
+            }
+            for r in daily_rows
+        ]
+
         # Room-level distribution
         room_distribution = []
-        room_group = queryset.values('room__room_number', 'room__name').annotate(
+        room_group = queryset.values('room_id', 'room__room_number', 'room__name').annotate(
             room_kwh=Sum('total_kwh')
         ).order_by('-room_kwh')[:10]
 
         for item in room_group:
             room_distribution.append({
-                'room_number': item['room__room_number'],
-                'room_name': item['room__name'],
+                'room_id': item['room_id'],
+                'room_number': item['room__room_number'] or 'Archived',
+                'room_name': item['room__name'] or 'Archived Room',
                 'total_kwh': round(item['room_kwh'] or 0.0, 2)
             })
 
         return Response({
             "start_date": str(start_date),
-            "end_date": str(timezone.now().date()),
+            "end_date": str(today),
             "days_evaluated": days,
             "total_consumption_kwh": round(total_kwh, 2),
+            "yesterday_consumption_kwh": round(yesterday_kwh, 2),
+            "live_power_watts": round(live_power_watts, 2),
             "average_power_watts": round(avg_watts, 2),
             "peak_power_watts": round(peak_watts, 2),
+            "wasted_kwh_estimate": round(wasted_kwh, 2),
+            "saved_kwh_estimate": round(saved_kwh, 2),
             "active_monitoring_rooms": rooms_count,
+            "hourly_trends": hourly_trends,
+            "daily_trends": daily_trends,
             "room_distribution": room_distribution,
             "waste_estimate_notice": "Estimates and savings are derived strictly from documented baseline threshold assumptions and confirmed idle room states."
         }, status=status.HTTP_200_OK)
