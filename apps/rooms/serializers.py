@@ -1,6 +1,44 @@
+from datetime import timedelta
 from django.utils import timezone
 from rest_framework import serializers
 from apps.rooms.models import Building, Floor, Room, RoomTypeChoices, OccupancyStateChoices
+
+
+def compute_room_live_power_watts(room):
+    """
+    Compute room live power (W) across online devices using the freshest single
+    measurement (DeviceHeartbeat.power_watts or EnergyReading.active_power_watts)
+    within the online freshness window, avoiding double-counting.
+    Returns None when no valid, fresh measurement exists.
+    """
+    from apps.devices.serializers import (
+        compute_live_device_status,
+        HEARTBEAT_OFFLINE_THRESHOLD_SECONDS,
+    )
+
+    cutoff = timezone.now() - timedelta(seconds=HEARTBEAT_OFFLINE_THRESHOLD_SECONDS)
+    total = 0.0
+    has_valid_measurement = False
+
+    for dev in room.devices.prefetch_related('heartbeats', 'energy_readings').all():
+        if compute_live_device_status(dev) != 'ONLINE':
+            continue
+
+        latest_hb = dev.heartbeats.filter(timestamp__gte=cutoff).order_by('-timestamp', '-id').first()
+        latest_energy = dev.energy_readings.filter(timestamp__gte=cutoff).order_by('-timestamp', '-id').first()
+
+        candidates = []
+        if latest_hb is not None and latest_hb.power_watts is not None:
+            candidates.append((latest_hb.timestamp, float(latest_hb.power_watts)))
+        if latest_energy is not None and latest_energy.active_power_watts is not None:
+            candidates.append((latest_energy.timestamp, float(latest_energy.active_power_watts)))
+
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            total += candidates[0][1]
+            has_valid_measurement = True
+
+    return round(total, 1) if has_valid_measurement else None
 
 class BuildingSerializer(serializers.ModelSerializer):
     floors_count = serializers.IntegerField(source='floors.count', read_only=True)
@@ -96,12 +134,7 @@ class RoomListSerializer(serializers.ModelSerializer):
         return val
 
     def get_live_power_watts(self, obj):
-        from apps.devices.serializers import compute_live_device_status
-        total = 0.0
-        for dev in obj.devices.prefetch_related('channels', 'heartbeats').all():
-            if compute_live_device_status(dev) == 'ONLINE':
-                total += sum(ch.power_watts for ch in dev.channels.all() if ch.is_on)
-        return round(total, 1)
+        return compute_room_live_power_watts(obj)
 
     def get_today_energy_kwh(self, obj):
         today = timezone.now().date()
@@ -196,12 +229,7 @@ class RoomDetailSerializer(serializers.ModelSerializer):
         ]
 
     def get_live_power_watts(self, obj):
-        from apps.devices.serializers import compute_live_device_status
-        total = 0.0
-        for dev in obj.devices.prefetch_related('channels', 'heartbeats').all():
-            if compute_live_device_status(dev) == 'ONLINE':
-                total += sum(ch.power_watts for ch in dev.channels.all() if ch.is_on)
-        return round(total, 1)
+        return compute_room_live_power_watts(obj)
 
     def get_today_energy_kwh(self, obj):
         today = timezone.now().date()

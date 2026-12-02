@@ -1,5 +1,10 @@
+from contextlib import AbstractContextManager
+from datetime import timedelta
+from typing import cast
 import uuid
+from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import viewsets, status, filters
 from rest_framework.views import APIView
@@ -23,6 +28,7 @@ from apps.automation.serializers import (
     CommandAcknowledgeSerializer,
     AutomationLogSerializer,
     AutomationEvaluateResponseSerializer,
+    PendingDeviceCommandListSerializer,
 )
 from apps.automation.permissions import (
     IsAdminOrStaffAutomationAccess,
@@ -68,6 +74,104 @@ class DeviceCommandViewSet(viewsets.ReadOnlyModelViewSet):
     ordering = ['-created_at']
 
     @extend_schema(
+        summary="Poll Pending Device Commands (ESP32)",
+        description=(
+            "Device-authenticated polling endpoint for ESP32 nodes. Returns QUEUED commands "
+            "owned by the authenticated device in FIFO order and atomically transitions them to SENT "
+            "to prevent duplicate execution on retries or concurrent polls."
+        ),
+        responses={
+            200: PendingDeviceCommandListSerializer,
+            401: OpenApiResponse(description="Missing or invalid device credentials"),
+        }
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='pending',
+        authentication_classes=[DeviceTokenAuthentication],
+        permission_classes=[IsAuthenticatedDevice],
+    )
+    def pending(self, request):
+        raw_limit = request.query_params.get('limit')
+        if raw_limit is None or raw_limit == '':
+            limit = 20
+        else:
+            try:
+                limit = int(raw_limit)
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "Invalid 'limit' parameter. Must be an integer between 1 and 50."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if limit < 1 or limit > 50:
+                return Response(
+                    {"detail": "Invalid 'limit' parameter. Must be between 1 and 50."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        device = request.auth
+        now = timezone.now()
+        lease_seconds = max(1, int(getattr(settings, 'DEVICE_COMMAND_DELIVERY_LEASE_SECONDS', 30)))
+        expiry_seconds = max(lease_seconds, int(getattr(settings, 'DEVICE_COMMAND_EXPIRY_SECONDS', 300)))
+        lease_cutoff = now - timedelta(seconds=lease_seconds)
+        expiry_cutoff = now - timedelta(seconds=expiry_seconds)
+
+        with cast(AbstractContextManager[None], transaction.atomic()):
+            # Expire stale unacknowledged commands so old commands are never silently executed
+            DeviceCommand.objects.filter(
+                device_id=device.id,
+                status__in=[CommandStatusChoices.QUEUED, CommandStatusChoices.SENT],
+                created_at__lte=expiry_cutoff,
+            ).update(
+                status=CommandStatusChoices.EXPIRED,
+                failure_reason='Command expired before hardware acknowledgement.',
+                updated_at=now,
+            )
+
+            eligible_commands = list(
+                DeviceCommand.objects.select_for_update(skip_locked=True)
+                .select_related('channel')
+                .filter(
+                    device_id=device.id,
+                    created_at__gt=expiry_cutoff,
+                )
+                .filter(
+                    Q(status=CommandStatusChoices.QUEUED)
+                    | Q(status=CommandStatusChoices.SENT, updated_at__lte=lease_cutoff)
+                )
+                .order_by('created_at', 'id')[:limit]
+            )
+
+            if eligible_commands:
+                command_pks = [cmd.pk for cmd in eligible_commands]
+                DeviceCommand.objects.filter(pk__in=command_pks).update(
+                    status=CommandStatusChoices.SENT,
+                    updated_at=now,
+                )
+
+        items = [
+            {
+                "command_id": cmd.command_id,
+                "channel_index": cmd.channel.channel_index,
+                "channel_label": cmd.channel.label,
+                "target_state": cmd.target_state,
+                "action": "ON" if cmd.target_state else "OFF",
+                "source": cmd.source,
+                "status": CommandStatusChoices.SENT,
+                "created_at": cmd.created_at,
+            }
+            for cmd in eligible_commands
+        ]
+
+        serializer = PendingDeviceCommandListSerializer({
+            "device_hardware_id": device.hardware_id,
+            "count": len(items),
+            "commands": items,
+        })
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
         summary="Acknowledge Device Command Execution",
         description="Records incoming hardware acknowledgment packet from ESP32 node. Updates physical channel reported state.",
         request=CommandAcknowledgeSerializer,
@@ -97,7 +201,7 @@ class DeviceCommandViewSet(viewsets.ReadOnlyModelViewSet):
             CommandStatusChoices.EXPIRED,
         }
 
-        with transaction.atomic():
+        with cast(AbstractContextManager[None], transaction.atomic()):
             try:
                 command = (
                     DeviceCommand.objects.select_for_update()
@@ -123,8 +227,22 @@ class DeviceCommandViewSet(viewsets.ReadOnlyModelViewSet):
                     status=status.HTTP_409_CONFLICT,
                 )
 
-            channel = RelayChannel.objects.select_for_update().get(id=command.channel_id)
             now = timezone.now()
+            expiry_seconds = max(1, int(getattr(settings, 'DEVICE_COMMAND_EXPIRY_SECONDS', 300)))
+            if command.created_at <= now - timedelta(seconds=expiry_seconds):
+                command.status = CommandStatusChoices.EXPIRED
+                command.failure_reason = 'Command expired before hardware acknowledgement.'
+                command.save(update_fields=['status', 'failure_reason', 'updated_at'])
+                return Response(
+                    {
+                        "detail": f"Command '{cmd_id}' has expired and cannot be acknowledged.",
+                        "command_id": command.command_id,
+                        "status": command.status,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            channel = RelayChannel.objects.select_for_update().get(id=command.channel_id)
 
             command.hardware_ack_at = now
             payload = dict(command.payload or {})

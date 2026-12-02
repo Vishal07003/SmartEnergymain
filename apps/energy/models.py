@@ -7,7 +7,6 @@ class EnergyReading(models.Model):
         max_length=128,
         null=True,
         blank=True,
-        unique=True,
         db_index=True,
         help_text="Device-generated unique idempotency key for this energy reading event."
     )
@@ -25,6 +24,13 @@ class EnergyReading(models.Model):
         db_table = 'energy_readings'
         indexes = [
             models.Index(fields=['room', '-timestamp']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['device', 'event_id'],
+                condition=models.Q(event_id__isnull=False),
+                name='unique_energy_reading_device_event_id',
+            ),
         ]
         ordering = ['-timestamp']
 
