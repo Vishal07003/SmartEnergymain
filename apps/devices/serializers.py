@@ -65,6 +65,7 @@ class DeviceListSerializer(serializers.ModelSerializer):
     building_code = serializers.CharField(source='room.floor.building.code', read_only=True)
     building_name = serializers.CharField(source='room.floor.building.name', read_only=True)
     channels_count = serializers.IntegerField(source='channels.count', read_only=True)
+    channels = RelayChannelSerializer(many=True, read_only=True)
     calculated_status = serializers.SerializerMethodField()
     last_heartbeat_timestamp = serializers.SerializerMethodField()
 
@@ -90,6 +91,7 @@ class DeviceListSerializer(serializers.ModelSerializer):
             'building_code',
             'building_name',
             'channels_count',
+            'channels',
             'last_heartbeat_timestamp',
             'last_communication_time',
             'created_at',
@@ -326,7 +328,7 @@ class DeviceCommandSerializer(serializers.Serializer):
 
 class DeviceRotateTokenResponseSerializer(serializers.Serializer):
     hardware_id = serializers.CharField()
-    auth_token = serializers.CharField(help_text="One-time plaintext secret token for device MQTT/HTTP authentication.")
+    auth_token = serializers.CharField(help_text="One-time plaintext secret token for device HTTP authentication.")
     message = serializers.CharField()
 
 

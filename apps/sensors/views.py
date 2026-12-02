@@ -1,4 +1,8 @@
+from contextlib import AbstractContextManager
 from datetime import timedelta
+from typing import cast
+from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
@@ -7,7 +11,8 @@ from rest_framework.views import APIView
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter, OpenApiResponse
 
-from apps.sensors.models import Sensor
+from apps.rooms.models import Room, OccupancyStateChoices
+from apps.sensors.models import Sensor, SensorTypeChoices
 from apps.telemetry.models import TelemetryReading, DeviceHeartbeat
 from apps.devices.models import Device
 from apps.sensors.serializers import (
@@ -79,12 +84,28 @@ class SensorViewSet(viewsets.ModelViewSet):
         sensor = self.get_object()
         readings = sensor.readings.all()
 
-        start_time = request.query_params.get('start_time')
-        end_time = request.query_params.get('end_time')
-        if start_time:
-            readings = readings.filter(timestamp__gte=start_time)
-        if end_time:
-            readings = readings.filter(timestamp__lte=end_time)
+        start_time_raw = request.query_params.get('start_time')
+        end_time_raw = request.query_params.get('end_time')
+        start_dt = None
+        end_dt = None
+        if start_time_raw:
+            from django.utils.dateparse import parse_datetime
+            start_dt = parse_datetime(start_time_raw)
+            if start_dt is None:
+                return Response({"detail": "Invalid 'start_time' query parameter; expected ISO 8601 datetime."}, status=status.HTTP_400_BAD_REQUEST)
+            if timezone.is_naive(start_dt):
+                start_dt = timezone.make_aware(start_dt, timezone.get_current_timezone())
+            readings = readings.filter(timestamp__gte=start_dt)
+        if end_time_raw:
+            from django.utils.dateparse import parse_datetime
+            end_dt = parse_datetime(end_time_raw)
+            if end_dt is None:
+                return Response({"detail": "Invalid 'end_time' query parameter; expected ISO 8601 datetime."}, status=status.HTTP_400_BAD_REQUEST)
+            if timezone.is_naive(end_dt):
+                end_dt = timezone.make_aware(end_dt, timezone.get_current_timezone())
+            readings = readings.filter(timestamp__lte=end_dt)
+        if start_dt and end_dt and start_dt > end_dt:
+            return Response({"detail": "'start_time' must not be after 'end_time'."}, status=status.HTTP_400_BAD_REQUEST)
 
         page = self.paginate_queryset(readings)
         if page is not None:
@@ -145,11 +166,53 @@ class TelemetryIngestView(APIView):
         value = serializer.validated_data['value']
         raw_payload = serializer.validated_data.get('raw_payload', {})
 
-        reading = TelemetryReading.objects.create(
-            sensor=sensor,
-            value=value,
-            raw_payload=raw_payload
-        )
+        with cast(AbstractContextManager[None], transaction.atomic()):
+            reading = TelemetryReading.objects.create(
+                sensor=sensor,
+                value=value,
+                raw_payload=raw_payload
+            )
+
+            if sensor.sensor_type == SensorTypeChoices.PIR_MOTION and sensor.room_id is not None:
+                room = Room.objects.select_for_update().get(pk=sensor.room_id)
+                idle_seconds = max(1, int(getattr(settings, 'PIR_IDLE_TRANSITION_SECONDS', 60)))
+                grace_seconds = max(idle_seconds, int(getattr(settings, 'PIR_NO_MOTION_GRACE_SECONDS', 300)))
+
+                if value > 0:
+                    if room.occupancy_state != OccupancyStateChoices.ACTIVE:
+                        room.occupancy_state = OccupancyStateChoices.ACTIVE
+                        room.save(update_fields=['occupancy_state', 'last_state_change'])
+                    else:
+                        room.save(update_fields=['last_state_change'])
+                else:
+                    last_motion = (
+                        TelemetryReading.objects.filter(
+                            sensor__room_id=room.id,
+                            sensor__sensor_type=SensorTypeChoices.PIR_MOTION,
+                            value__gt=0,
+                        )
+                        .order_by('-timestamp', '-id')
+                        .first()
+                    )
+
+                    if last_motion is not None:
+                        if reading.timestamp >= last_motion.timestamp:
+                            elapsed = (reading.timestamp - last_motion.timestamp).total_seconds()
+                            if elapsed >= grace_seconds and room.occupancy_state != OccupancyStateChoices.EMPTY:
+                                room.occupancy_state = OccupancyStateChoices.EMPTY
+                                room.save(update_fields=['occupancy_state', 'last_state_change'])
+                            elif elapsed >= idle_seconds and room.occupancy_state == OccupancyStateChoices.ACTIVE:
+                                room.occupancy_state = OccupancyStateChoices.IDLE_TRANSITION
+                                room.save(update_fields=['occupancy_state', 'last_state_change'])
+                    else:
+                        if room.occupancy_state == OccupancyStateChoices.ACTIVE:
+                            room.occupancy_state = OccupancyStateChoices.IDLE_TRANSITION
+                            room.save(update_fields=['occupancy_state', 'last_state_change'])
+                        elif room.occupancy_state == OccupancyStateChoices.IDLE_TRANSITION:
+                            elapsed = (reading.timestamp - room.last_state_change).total_seconds()
+                            if elapsed >= grace_seconds:
+                                room.occupancy_state = OccupancyStateChoices.EMPTY
+                                room.save(update_fields=['occupancy_state', 'last_state_change'])
 
         return Response({
             "status": "RECORDED",

@@ -37,7 +37,7 @@ class EnergyReadingIngestSerializer(serializers.Serializer):
         trim_whitespace=True,
         help_text="Unique device-generated event/reading ID for idempotent ingestion."
     )
-    room_id = serializers.IntegerField(required=True)
+    room_id = serializers.IntegerField(required=False, allow_null=True, default=None)
     device_hardware_id = serializers.CharField(required=False, allow_null=True, default=None)
     voltage_volts = serializers.FloatField(required=False, default=230.0, min_value=0.0)
     current_amps = serializers.FloatField(required=True, min_value=0.0)
@@ -47,19 +47,29 @@ class EnergyReadingIngestSerializer(serializers.Serializer):
     energy_kwh = serializers.FloatField(required=False, default=0.0, min_value=0.0)
 
     def validate(self, attrs):
-        room_id = attrs['room_id']
-        try:
-            room = Room.objects.get(id=room_id)
-        except Room.DoesNotExist:
-            raise serializers.ValidationError({'room_id': f"Room with ID {room_id} not found."})
+        auth_device = self.context.get('authenticated_device')
+        hw_id = attrs.get('device_hardware_id')
+        room_id = attrs.get('room_id')
+
+        if room_id is None:
+            if auth_device is not None:
+                if auth_device.room_id is None:
+                    raise serializers.ValidationError({
+                        'room_id': f"Authenticated device '{auth_device.hardware_id}' is not assigned to any room."
+                    })
+                room = auth_device.room
+            else:
+                raise serializers.ValidationError({'room_id': "room_id is required."})
+        else:
+            try:
+                room = Room.objects.get(id=room_id)
+            except Room.DoesNotExist:
+                raise serializers.ValidationError({'room_id': f"Room with ID {room_id} not found."})
 
         if not room.is_active:
             raise serializers.ValidationError({'room_id': "Cannot record energy for an inactive room."})
 
         attrs['room_instance'] = room
-
-        auth_device = self.context.get('authenticated_device')
-        hw_id = attrs.get('device_hardware_id')
 
         if auth_device is not None:
             if hw_id and hw_id != auth_device.hardware_id:
@@ -96,7 +106,6 @@ class DailyEnergyAggregationSerializer(serializers.ModelSerializer):
         model = DailyEnergyAggregation
         fields = [
             'id',
-            'event_id',
             'room',
             'room_number',
             'building_code',

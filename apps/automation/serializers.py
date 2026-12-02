@@ -171,3 +171,21 @@ class AutomationEvaluateResponseSerializer(serializers.Serializer):
     rules_evaluated = serializers.IntegerField()
     commands_generated = serializers.IntegerField()
     logs_created = serializers.IntegerField()
+
+
+class PendingDeviceCommandItemSerializer(serializers.Serializer):
+    command_id = serializers.CharField()
+    channel_index = serializers.IntegerField()
+    channel_label = serializers.CharField()
+    target_state = serializers.BooleanField()
+    action = serializers.CharField()
+    source = serializers.CharField()
+    status = serializers.CharField()
+    created_at = serializers.DateTimeField()
+
+
+class PendingDeviceCommandListSerializer(serializers.Serializer):
+    device_hardware_id = serializers.CharField()
+    count = serializers.IntegerField()
+    commands = PendingDeviceCommandItemSerializer(many=True)
+

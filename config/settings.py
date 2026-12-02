@@ -11,11 +11,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 SECRET_KEY = config('SECRET_KEY')
 DEBUG = config('DEBUG', default=False, cast=bool)
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1,10.0.2.2,0.0.0.0', cast=Csv())
+ALLOWED_HOSTS = [
+    h for h in config(
+        'ALLOWED_HOSTS',
+        default='localhost,127.0.0.1,10.0.2.2' if DEBUG else '',
+        cast=Csv(),
+    ) if h
+]
 
 # Application definition
 DJANGO_APPS = [
-    'daphne',  # Daphne ASGI server for WebSocket Channels
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -30,20 +35,17 @@ THIRD_PARTY_APPS = [
     'rest_framework_simplejwt.token_blacklist',
     'django_filters',
     'corsheaders',
-    'channels',
     'drf_spectacular',
 ]
 
 LOCAL_APPS = [
     'apps.accounts',
-    'apps.staff',
     'apps.rooms',
     'apps.devices',
     'apps.sensors',
     'apps.telemetry',
     'apps.energy',
     'apps.alerts',
-    'apps.analytics',
     'apps.automation',
 ]
 
@@ -79,7 +81,6 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'config.wsgi.application'
-ASGI_APPLICATION = 'config.asgi.application'
 
 # PostgreSQL Database Configuration using psycopg (v3)
 DATABASES = {
@@ -87,7 +88,7 @@ DATABASES = {
         'ENGINE': 'django.db.backends.postgresql',
         'NAME': config('DB_NAME', default='smart_energy_db'),
         'USER': config('DB_USER', default='smart_energy_user'),
-        'PASSWORD': config('DB_PASSWORD', default='smart_energy_secure_password_2026'),
+        'PASSWORD': config('DB_PASSWORD', default=''),
         'HOST': config('DB_HOST', default='127.0.0.1'),
         'PORT': config('DB_PORT', default='5432'),
         'CONN_MAX_AGE': 60,
@@ -141,8 +142,9 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_RENDERER_CLASSES': (
-        'rest_framework.renderers.JSONRenderer',
-        'rest_framework.renderers.BrowsableAPIRenderer',
+        ('rest_framework.renderers.JSONRenderer', 'rest_framework.renderers.BrowsableAPIRenderer')
+        if DEBUG
+        else ('rest_framework.renderers.JSONRenderer',)
     ),
     'DEFAULT_FILTER_BACKENDS': (
         'django_filters.rest_framework.DjangoFilterBackend',
@@ -190,21 +192,30 @@ CORS_ALLOWED_ORIGINS = config(
     cast=Csv()
 )
 
-# Django Channels & Redis Configuration
-USE_REDIS_CHANNEL_LAYER = config('USE_REDIS_CHANNEL_LAYER', default=False, cast=bool)
-REDIS_URL = config('REDIS_URL', default='redis://127.0.0.1:6379/1')
-
-# Shared Cache Configuration (Redis for production/multi-worker; LocMem only for local dev/testing)
+# Shared Cache Configuration (Redis or DatabaseCache for production/multi-worker; LocMem for local dev/testing)
 USE_REDIS_CACHE = config('USE_REDIS_CACHE', default=False, cast=bool)
+USE_DB_CACHE = config('USE_DB_CACHE', default=False, cast=bool)
+DB_CACHE_TABLE = config('DB_CACHE_TABLE', default='django_cache_table')
 CACHE_REDIS_URL = config('CACHE_REDIS_URL', default=config('REDIS_URL', default='redis://127.0.0.1:6379/2'))
 ALLOW_IN_MEMORY_CACHE = config('ALLOW_IN_MEMORY_CACHE', default=DEBUG, cast=bool)
-_IS_TEST_RUN = 'test' in sys.argv
+_IS_TEST_RUN = (
+    ('test' in sys.argv)
+    or ('pytest' in sys.modules)
+    or os.environ.get('DJANGO_SETTINGS_MODULE', '').endswith('settings_test')
+)
 
 if USE_REDIS_CACHE:
     CACHES = {
         'default': {
             'BACKEND': 'django.core.cache.backends.redis.RedisCache',
             'LOCATION': CACHE_REDIS_URL,
+        }
+    }
+elif USE_DB_CACHE:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+            'LOCATION': DB_CACHE_TABLE,
         }
     }
 elif ALLOW_IN_MEMORY_CACHE or _IS_TEST_RUN:
@@ -216,36 +227,18 @@ elif ALLOW_IN_MEMORY_CACHE or _IS_TEST_RUN:
     }
 else:
     raise ImproperlyConfigured(
-        'Production requires USE_REDIS_CACHE=True with CACHE_REDIS_URL or REDIS_URL configured. '
-        'Refusing to silently fall back to LocMemCache when DEBUG=False.'
+        'Production requires USE_REDIS_CACHE=True, USE_DB_CACHE=True (run manage.py createcachetable), '
+        'or ALLOW_IN_MEMORY_CACHE=True (single-worker only).'
     )
 
-if USE_REDIS_CHANNEL_LAYER:
-    CHANNEL_LAYERS = {
-        'default': {
-            'BACKEND': 'channels_redis.core.RedisChannelLayer',
-            'CONFIG': {
-                'hosts': [REDIS_URL],
-            },
-        },
-    }
-else:
-    CHANNEL_LAYERS = {
-        'default': {
-            'BACKEND': 'channels.layers.InMemoryChannelLayer',
-        },
-    }
-
-# MQTT Broker Configuration (Paho MQTT Client)
-MQTT_BROKER_HOST = config('MQTT_BROKER_HOST', default='localhost')
-MQTT_BROKER_PORT = config('MQTT_BROKER_PORT', default=1883, cast=int)
-MQTT_USERNAME = config('MQTT_USERNAME', default='')
-MQTT_PASSWORD = config('MQTT_PASSWORD', default='')
-MQTT_CLIENT_ID = config('MQTT_CLIENT_ID', default='smart_energy_backend')
-MQTT_USE_TLS = config('MQTT_USE_TLS', default=False, cast=bool)
-MQTT_KEEPALIVE = config('MQTT_KEEPALIVE', default=60, cast=int)
-MQTT_TOPIC_PREFIX = config('MQTT_TOPIC_PREFIX', default='smart-energy')
-MQTT_QOS = config('MQTT_QOS', default=1, cast=int)
+# Production HTTPS / Reverse Proxy Security (PythonAnywhere terminates TLS at proxy)
+CSRF_TRUSTED_ORIGINS = [o for o in config('CSRF_TRUSTED_ORIGINS', default='', cast=Csv()) if o]
+if not DEBUG and not _IS_TEST_RUN:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=True, cast=bool)
+    SESSION_COOKIE_SECURE = config('SESSION_COOKIE_SECURE', default=True, cast=bool)
+    CSRF_COOKIE_SECURE = config('CSRF_COOKIE_SECURE', default=True, cast=bool)
+    SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # Email Configuration
 EMAIL_BACKEND = config('EMAIL_BACKEND', default='django.core.mail.backends.smtp.EmailBackend')
@@ -255,6 +248,16 @@ EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=True, cast=bool)
 EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
 DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='Smart Energy Manager <noreply@smartenergy.local>')
+
+# HTTP ESP32 Device Command Delivery Lease & Expiry
+DEVICE_COMMAND_DELIVERY_LEASE_SECONDS = config('DEVICE_COMMAND_DELIVERY_LEASE_SECONDS', default=30, cast=int)
+DEVICE_COMMAND_EXPIRY_SECONDS = config('DEVICE_COMMAND_EXPIRY_SECONDS', default=300, cast=int)
+
+# PIR Motion Occupancy State Transition Grace Periods
+PIR_IDLE_TRANSITION_SECONDS = config('PIR_IDLE_TRANSITION_SECONDS', default=60, cast=int)
+PIR_NO_MOTION_GRACE_SECONDS = config('PIR_NO_MOTION_GRACE_SECONDS', default=300, cast=int)
+
+os.makedirs(BASE_DIR / 'logs', exist_ok=True)
 
 LOGGING = {
     'version': 1,

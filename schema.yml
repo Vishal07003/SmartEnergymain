@@ -4,52 +4,6 @@ info:
   version: 1.0.0
   description: Institutional Multi-Floor Campus Energy Management and ESP32 IoT Backend
 paths:
-  /api/v1/accounts/profile/:
-    get:
-      operationId: accounts_profile_retrieve
-      description: Returns detailed profile, department, block, and preference settings
-        for the authenticated user.
-      summary: Get Current User Profile
-      tags:
-      - accounts
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CurrentUserProfile'
-          description: ''
-    patch:
-      operationId: accounts_profile_partial_update
-      description: Allows the authenticated staff member to update email, name, phone,
-        or notification preferences.
-      summary: Update Current User Profile
-      tags:
-      - accounts
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PatchedCurrentUserProfileRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/PatchedCurrentUserProfileRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/PatchedCurrentUserProfileRequest'
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CurrentUserProfile'
-          description: ''
   /api/v1/alerts/:
     get:
       operationId: alerts_list
@@ -386,66 +340,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/AlertSummary'
           description: ''
-  /api/v1/analytics/buildings/:
-    get:
-      operationId: analytics_buildings_retrieve
-      description: Compares cumulative energy consumption across all campus buildings
-        for the designated trailing period.
-      summary: Building Energy Comparison
-      parameters:
-      - in: query
-        name: days
-        schema:
-          type: integer
-          default: 30
-        description: 'Trailing period in days (default: 30)'
-      tags:
-      - analytics
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BuildingComparisonResponse'
-          description: ''
-  /api/v1/analytics/summary/:
-    get:
-      operationId: analytics_summary_retrieve
-      description: Returns total kWh consumption, average power, peak power, and room
-        breakdowns for institutional audits.
-      summary: Campus Energy Analytics Summary
-      parameters:
-      - in: query
-        name: building_id
-        schema:
-          type: integer
-        description: Filter by building ID
-      - in: query
-        name: days
-        schema:
-          type: integer
-          default: 7
-        description: 'Number of trailing days (default: 7)'
-      - in: query
-        name: room_id
-        schema:
-          type: integer
-        description: Filter by room ID
-      tags:
-      - analytics
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CampusEnergySummary'
-          description: ''
   /api/v1/auth/change-password/:
     post:
       operationId: auth_change_password_create
@@ -474,11 +368,40 @@ paths:
           description: Password changed successfully
         '400':
           description: Validation error or incorrect old password
+  /api/v1/auth/forgot-password/:
+    post:
+      operationId: auth_forgot_password_create
+      description: Generates a secure 6-digit OTP code, enforces rate limiting, and
+        sends recovery email.
+      summary: Forgot Password
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequestRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      - {}
+      responses:
+        '200':
+          description: Password reset OTP dispatched
+        '429':
+          description: Rate limit exceeded
   /api/v1/auth/login/:
     post:
       operationId: auth_login_create
-      description: Authenticates staff or administrator, returning JWT access & refresh
-        tokens along with institutional role details.
+      description: Authenticates registered user, returning JWT access & refresh tokens
+        along with profile details.
       summary: User Login
       tags:
       - auth
@@ -547,8 +470,8 @@ paths:
           description: ''
     patch:
       operationId: auth_me_partial_update
-      description: Allows the authenticated staff member to update email, name, phone,
-        or notification preferences.
+      description: Allows the authenticated user to update email, name, phone, or
+        notification preferences.
       summary: Update Current User Profile
       tags:
       - auth
@@ -573,6 +496,65 @@ paths:
               schema:
                 $ref: '#/components/schemas/CurrentUserProfile'
           description: ''
+  /api/v1/auth/register/:
+    post:
+      operationId: auth_register_create
+      description: Creates a new unverified user account and sends an email verification
+        OTP.
+      summary: User Self-Registration
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      - {}
+      responses:
+        '201':
+          description: User registered successfully; verification email dispatched
+        '400':
+          description: Validation error
+  /api/v1/auth/reset-password/:
+    post:
+      operationId: auth_reset_password_create
+      description: Updates password following OTP verification with attempt limiting.
+      summary: Reset Password with OTP Code
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      - {}
+      responses:
+        '200':
+          description: Password reset successfully
+        '400':
+          description: Invalid OTP or validation error
+        '429':
+          description: Too many failed verification attempts
   /api/v1/auth/token/refresh/:
     post:
       operationId: auth_token_refresh_create
@@ -623,6 +605,37 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/v1/auth/verify-email/:
+    post:
+      operationId: auth_verify_email_create
+      description: Confirms user email address with verification OTP/token and activates
+        the account.
+      summary: Verify Email Address
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailVerificationRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/EmailVerificationRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/EmailVerificationRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      - {}
+      responses:
+        '200':
+          description: Email verified successfully
+        '400':
+          description: Invalid or expired token
+        '429':
+          description: Too many failed verification attempts
   /api/v1/automation/commands/:
     get:
       operationId: automation_commands_list
@@ -739,14 +752,30 @@ paths:
             schema:
               $ref: '#/components/schemas/CommandAcknowledgeRequest'
         required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
       responses:
         '200':
           description: Hardware acknowledgment recorded
         '404':
           description: Command not found
+  /api/v1/automation/commands/pending/:
+    get:
+      operationId: automation_commands_pending_retrieve
+      description: Device-authenticated polling endpoint for ESP32 nodes. Returns
+        QUEUED commands owned by the authenticated device in FIFO order and atomically
+        transitions them to SENT to prevent duplicate execution on retries or concurrent
+        polls.
+      summary: Poll Pending Device Commands (ESP32)
+      tags:
+      - automation
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingDeviceCommandList'
+          description: ''
+        '401':
+          description: Missing or invalid device credentials
   /api/v1/automation/evaluate/:
     post:
       operationId: automation_evaluate_create
@@ -1273,13 +1302,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DeviceListRequest'
+              $ref: '#/components/schemas/DeviceUpdateRequest'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/DeviceListRequest'
+              $ref: '#/components/schemas/DeviceUpdateRequest'
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/DeviceListRequest'
+              $ref: '#/components/schemas/DeviceUpdateRequest'
         required: true
       security:
       - jwtAuth: []
@@ -1289,7 +1318,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeviceList'
+                $ref: '#/components/schemas/DeviceUpdate'
           description: ''
     patch:
       operationId: devices_partial_update
@@ -1306,13 +1335,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PatchedDeviceListRequest'
+              $ref: '#/components/schemas/PatchedDeviceUpdateRequest'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/PatchedDeviceListRequest'
+              $ref: '#/components/schemas/PatchedDeviceUpdateRequest'
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/PatchedDeviceListRequest'
+              $ref: '#/components/schemas/PatchedDeviceUpdateRequest'
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -1321,7 +1350,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeviceList'
+                $ref: '#/components/schemas/DeviceUpdate'
           description: ''
     delete:
       operationId: devices_destroy
@@ -1511,6 +1540,250 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedRelayChannelList'
           description: ''
+    post:
+      operationId: devices_channels_create
+      description: Returns all controllable and fixed relay channels configured for
+        this device.
+      summary: List Relay Channels
+      parameters:
+      - in: query
+        name: automation_enabled
+        schema:
+          type: boolean
+      - in: query
+        name: building
+        schema:
+          type: integer
+      - in: query
+        name: building_code
+        schema:
+          type: string
+      - in: query
+        name: device_type
+        schema:
+          type: string
+          enum:
+          - CURRENT_SENSOR
+          - ESP32_NODE
+          - HVAC_FAN_CONTROLLER
+          - LIGHTING_BANK
+          - RELAY_MODULE
+          - SMART_POWER_SOCKET
+        description: |-
+          * `ESP32_NODE` - ESP32 Node
+          * `RELAY_MODULE` - Relay Module
+          * `SMART_POWER_SOCKET` - Smart Power Socket
+          * `CURRENT_SENSOR` - Current Sensor
+          * `LIGHTING_BANK` - Lighting Bank
+          * `HVAC_FAN_CONTROLLER` - HVAC / Fan Controller
+      - in: query
+        name: floor
+        schema:
+          type: integer
+      - in: query
+        name: floor_level
+        schema:
+          type: integer
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this device.
+        required: true
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - in: query
+        name: room
+        schema:
+          type: integer
+      - in: query
+        name: room_number
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - DEGRADED
+          - OFFLINE
+          - ONLINE
+        description: |-
+          * `ONLINE` - Online
+          * `OFFLINE` - Offline
+          * `DEGRADED` - Degraded
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRelayChannelList'
+          description: ''
+  /api/v1/devices/{id}/channels/{channel_id}/:
+    put:
+      operationId: devices_channels_update
+      description: Edit appliance label or channel index, or remove a configured relay
+        channel.
+      summary: Update or Delete Relay Channel
+      parameters:
+      - in: path
+        name: channel_id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this device.
+        required: true
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RelayChannelCreateUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RelayChannelCreateUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RelayChannelCreateUpdateRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelayChannel'
+          description: ''
+        '204':
+          description: Relay channel deleted successfully
+        '400':
+          description: Invalid channel or safety locked
+        '404':
+          description: Channel not found
+    patch:
+      operationId: devices_channels_partial_update
+      description: Edit appliance label or channel index, or remove a configured relay
+        channel.
+      summary: Update or Delete Relay Channel
+      parameters:
+      - in: path
+        name: channel_id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this device.
+        required: true
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedRelayChannelCreateUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedRelayChannelCreateUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedRelayChannelCreateUpdateRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelayChannel'
+          description: ''
+        '204':
+          description: Relay channel deleted successfully
+        '400':
+          description: Invalid channel or safety locked
+        '404':
+          description: Channel not found
+    delete:
+      operationId: devices_channels_destroy
+      description: Edit appliance label or channel index, or remove a configured relay
+        channel.
+      summary: Update or Delete Relay Channel
+      parameters:
+      - in: path
+        name: channel_id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this device.
+        required: true
+      tags:
+      - devices
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelayChannel'
+          description: ''
+        '204':
+          description: Relay channel deleted successfully
+        '400':
+          description: Invalid channel or safety locked
+        '404':
+          description: Channel not found
   /api/v1/devices/{id}/commands/:
     post:
       operationId: devices_commands_create
@@ -1674,6 +1947,95 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedDeviceHeartbeatList'
           description: ''
+  /api/v1/devices/{id}/revoke-token/:
+    post:
+      operationId: devices_revoke_token_create
+      description: Revokes device authentication credentials immediately blocking
+        device HTTP ingestion (Admin only).
+      summary: Revoke Device Auth Token
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this device.
+        required: true
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          description: Credentials revoked
+        '403':
+          description: Admin permission required
+  /api/v1/devices/{id}/rotate-token/:
+    post:
+      operationId: devices_rotate_token_create
+      description: Generates, hashes and stores a new unique secret token for this
+        device. Returns the raw secret once for device flashing/configuration (Admin
+        only).
+      summary: Rotate Device Auth Token
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this device.
+        required: true
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeviceListRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceRotateTokenResponse'
+          description: ''
+        '403':
+          description: Admin permission required
+  /api/v1/devices/sync/:
+    get:
+      operationId: devices_sync_retrieve
+      description: Device-authenticated read-only state synchronization endpoint for
+        ESP32 boot/reconnect. Expires stale commands and returns reported_state, desired_state,
+        and pending_command_id per relay channel without acknowledging commands.
+      summary: Synchronize Device Relay State (ESP32 Reboot Sync)
+      tags:
+      - devices
+      responses:
+        '200':
+          description: Device relay state synchronization payload
+        '401':
+          description: Missing or invalid device credentials
   /api/v1/energy/analytics/buildings/:
     get:
       operationId: energy_analytics_buildings_retrieve
@@ -1834,9 +2196,6 @@ paths:
             schema:
               $ref: '#/components/schemas/EnergyReadingIngestRequest'
         required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
       responses:
         '201':
           description: Energy reading recorded
@@ -2989,9 +3348,6 @@ paths:
             schema:
               $ref: '#/components/schemas/HeartbeatIngestRequest'
         required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
       responses:
         '201':
           description: Heartbeat recorded
@@ -3019,9 +3375,6 @@ paths:
             schema:
               $ref: '#/components/schemas/TelemetryIngestRequest'
         required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
       responses:
         '201':
           description: Telemetry reading recorded successfully
@@ -3132,513 +3485,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/TelemetryReading'
           description: ''
-  /api/v1/telemetry/:
-    get:
-      operationId: telemetry_list
-      description: Filter and search all campus sensors (PIR, Temp, Lux, etc.).
-      summary: List Sensors
-      parameters:
-      - in: query
-        name: building
-        schema:
-          type: integer
-      - in: query
-        name: building_code
-        schema:
-          type: string
-      - in: query
-        name: device
-        schema:
-          type: integer
-      - in: query
-        name: hardware_id
-        schema:
-          type: string
-      - in: query
-        name: is_active
-        schema:
-          type: boolean
-      - name: ordering
-        required: false
-        in: query
-        description: Which field to use when ordering the results.
-        schema:
-          type: string
-      - name: page
-        required: false
-        in: query
-        description: A page number within the paginated result set.
-        schema:
-          type: integer
-      - in: query
-        name: room
-        schema:
-          type: integer
-      - in: query
-        name: room_number
-        schema:
-          type: string
-      - name: search
-        required: false
-        in: query
-        description: A search term.
-        schema:
-          type: string
-      - in: query
-        name: sensor_type
-        schema:
-          type: string
-          enum:
-          - AMBIENT_LIGHT
-          - CURRENT_POWER
-          - HUMIDITY
-          - PIR_MOTION
-          - SOUND_ACOUSTIC
-          - TEMPERATURE
-        description: |-
-          * `PIR_MOTION` - PIR Motion Sensor
-          * `TEMPERATURE` - Temperature Sensor
-          * `HUMIDITY` - Humidity Sensor
-          * `AMBIENT_LIGHT` - Ambient Light (Lux) Sensor
-          * `SOUND_ACOUSTIC` - Sound / Acoustic Sensor
-          * `CURRENT_POWER` - Current / Power CT Clamp
-      tags:
-      - telemetry
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaginatedSensorListList'
-          description: ''
-    post:
-      operationId: telemetry_create
-      description: Register a new sensor and map it to a room & device (Admin only).
-      summary: Register Sensor
-      tags:
-      - telemetry
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SensorCreateUpdateRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/SensorCreateUpdateRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/SensorCreateUpdateRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SensorCreateUpdate'
-          description: ''
-  /api/v1/telemetry/{id}/:
-    get:
-      operationId: telemetry_retrieve
-      description: Retrieve sensor configuration, room assignment, and latest telemetry.
-      summary: Get Sensor Details
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        description: A unique integer value identifying this sensor.
-        required: true
-      tags:
-      - telemetry
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SensorDetail'
-          description: ''
-    put:
-      operationId: telemetry_update
-      description: Update sensor metadata, active state, or model (Admin only).
-      summary: Update Sensor
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        description: A unique integer value identifying this sensor.
-        required: true
-      tags:
-      - telemetry
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SensorCreateUpdateRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/SensorCreateUpdateRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/SensorCreateUpdateRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SensorCreateUpdate'
-          description: ''
-    patch:
-      operationId: telemetry_partial_update
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        description: A unique integer value identifying this sensor.
-        required: true
-      tags:
-      - telemetry
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PatchedSensorCreateUpdateRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/PatchedSensorCreateUpdateRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/PatchedSensorCreateUpdateRequest'
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SensorCreateUpdate'
-          description: ''
-    delete:
-      operationId: telemetry_destroy
-      description: Remove a sensor (Admin only).
-      summary: Deregister Sensor
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        description: A unique integer value identifying this sensor.
-        required: true
-      tags:
-      - telemetry
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '204':
-          description: No response body
-  /api/v1/telemetry/{id}/history/:
-    get:
-      operationId: telemetry_history_list
-      description: Paginated or time-bounded telemetry history for this sensor.
-      summary: Get Sensor Readings History
-      parameters:
-      - in: query
-        name: building
-        schema:
-          type: integer
-      - in: query
-        name: building_code
-        schema:
-          type: string
-      - in: query
-        name: device
-        schema:
-          type: integer
-      - in: query
-        name: end_time
-        schema:
-          type: string
-        description: ISO 8601 end timestamp filter
-      - in: query
-        name: hardware_id
-        schema:
-          type: string
-      - in: path
-        name: id
-        schema:
-          type: integer
-        description: A unique integer value identifying this sensor.
-        required: true
-      - in: query
-        name: is_active
-        schema:
-          type: boolean
-      - name: ordering
-        required: false
-        in: query
-        description: Which field to use when ordering the results.
-        schema:
-          type: string
-      - name: page
-        required: false
-        in: query
-        description: A page number within the paginated result set.
-        schema:
-          type: integer
-      - in: query
-        name: room
-        schema:
-          type: integer
-      - in: query
-        name: room_number
-        schema:
-          type: string
-      - name: search
-        required: false
-        in: query
-        description: A search term.
-        schema:
-          type: string
-      - in: query
-        name: sensor_type
-        schema:
-          type: string
-          enum:
-          - AMBIENT_LIGHT
-          - CURRENT_POWER
-          - HUMIDITY
-          - PIR_MOTION
-          - SOUND_ACOUSTIC
-          - TEMPERATURE
-        description: |-
-          * `PIR_MOTION` - PIR Motion Sensor
-          * `TEMPERATURE` - Temperature Sensor
-          * `HUMIDITY` - Humidity Sensor
-          * `AMBIENT_LIGHT` - Ambient Light (Lux) Sensor
-          * `SOUND_ACOUSTIC` - Sound / Acoustic Sensor
-          * `CURRENT_POWER` - Current / Power CT Clamp
-      - in: query
-        name: start_time
-        schema:
-          type: string
-        description: ISO 8601 start timestamp filter
-      tags:
-      - telemetry
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaginatedTelemetryReadingList'
-          description: ''
-  /api/v1/telemetry/{id}/latest/:
-    get:
-      operationId: telemetry_latest_retrieve
-      description: Returns the most recent measured value for this specific sensor.
-      summary: Get Latest Sensor Reading
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        description: A unique integer value identifying this sensor.
-        required: true
-      tags:
-      - telemetry
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TelemetryReading'
-          description: ''
-        '404':
-          description: No telemetry readings recorded for this sensor yet
-  /api/v1/telemetry/ingest/heartbeat/:
-    post:
-      operationId: telemetry_ingest_heartbeat_create
-      description: Ingest heartbeat metrics (voltage, current, Wi-Fi RSSI, uptime)
-        from authorized ESP32 hardware.
-      summary: Ingest Device Heartbeat
-      tags:
-      - telemetry
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/HeartbeatIngestRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/HeartbeatIngestRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/HeartbeatIngestRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '201':
-          description: Heartbeat recorded
-        '200':
-          description: Duplicate heartbeat suppressed
-        '400':
-          description: Invalid hardware ID or measurements
-  /api/v1/telemetry/ingest/telemetry/:
-    post:
-      operationId: telemetry_ingest_telemetry_create
-      description: Securely ingest physical sensor measurements. Rejects unregistered
-        or mismatched device-sensor combinations.
-      summary: Ingest Sensor Telemetry
-      tags:
-      - telemetry
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TelemetryIngestRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/TelemetryIngestRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/TelemetryIngestRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '201':
-          description: Telemetry reading recorded successfully
-        '400':
-          description: Validation error or mismatched sensor mapping
-        '401':
-          description: Unauthorized
-  /api/v1/telemetry/readings/:
-    get:
-      operationId: telemetry_readings_list
-      description: Query and filter all measured telemetry across campus by sensor
-        type, room, device, or time range.
-      summary: List Telemetry Readings
-      parameters:
-      - in: query
-        name: device
-        schema:
-          type: integer
-      - in: query
-        name: end_time
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: hardware_id
-        schema:
-          type: string
-      - name: ordering
-        required: false
-        in: query
-        description: Which field to use when ordering the results.
-        schema:
-          type: string
-      - name: page
-        required: false
-        in: query
-        description: A page number within the paginated result set.
-        schema:
-          type: integer
-      - in: query
-        name: room
-        schema:
-          type: integer
-      - in: query
-        name: room_number
-        schema:
-          type: string
-      - in: query
-        name: sensor
-        schema:
-          type: integer
-      - in: query
-        name: sensor_type
-        schema:
-          type: string
-          enum:
-          - AMBIENT_LIGHT
-          - CURRENT_POWER
-          - HUMIDITY
-          - PIR_MOTION
-          - SOUND_ACOUSTIC
-          - TEMPERATURE
-        description: |-
-          * `PIR_MOTION` - PIR Motion Sensor
-          * `TEMPERATURE` - Temperature Sensor
-          * `HUMIDITY` - Humidity Sensor
-          * `AMBIENT_LIGHT` - Ambient Light (Lux) Sensor
-          * `SOUND_ACOUSTIC` - Sound / Acoustic Sensor
-          * `CURRENT_POWER` - Current / Power CT Clamp
-      - in: query
-        name: start_time
-        schema:
-          type: string
-          format: date-time
-      tags:
-      - telemetry
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaginatedTelemetryReadingList'
-          description: ''
-  /api/v1/telemetry/readings/{id}/:
-    get:
-      operationId: telemetry_readings_retrieve
-      description: View a specific telemetry measurement.
-      summary: Get Telemetry Reading Record
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        description: A unique integer value identifying this telemetry reading.
-        required: true
-      tags:
-      - telemetry
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TelemetryReading'
-          description: ''
 components:
   schemas:
     AIAlertDetail:
@@ -3656,6 +3502,7 @@ components:
           $ref: '#/components/schemas/CategoryEnum'
         room:
           type: integer
+          nullable: true
         room_number:
           type: string
           readOnly: true
@@ -3722,7 +3569,6 @@ components:
       - device_name
       - floor_level
       - id
-      - room
       - room_name
       - room_number
       - timestamp
@@ -3742,6 +3588,7 @@ components:
           $ref: '#/components/schemas/CategoryEnum'
         room:
           type: integer
+          nullable: true
         room_number:
           type: string
           readOnly: true
@@ -3792,7 +3639,6 @@ components:
       - description
       - device_hardware_id
       - id
-      - room
       - room_name
       - room_number
       - timestamp
@@ -3810,6 +3656,7 @@ components:
           $ref: '#/components/schemas/CategoryEnum'
         room:
           type: integer
+          nullable: true
         device:
           type: integer
           nullable: true
@@ -3843,7 +3690,6 @@ components:
           nullable: true
       required:
       - description
-      - room
       - title
     ActionTypeEnum:
       enum:
@@ -4160,8 +4006,9 @@ components:
           type: string
         total_floors:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         floors_count:
           type: integer
           readOnly: true
@@ -4230,8 +4077,9 @@ components:
           type: string
         total_floors:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
       required:
       - code
       - name
@@ -4378,7 +4226,7 @@ components:
     CustomTokenObtainPairRequest:
       type: object
       description: Custom JWT serializer returning user credentials, profile information,
-        and roles.
+        and unified permissions.
       properties:
         username:
           type: string
@@ -4399,6 +4247,7 @@ components:
           readOnly: true
         room:
           type: integer
+          nullable: true
         room_number:
           type: string
           readOnly: true
@@ -4429,7 +4278,6 @@ components:
       - created_at
       - date
       - id
-      - room
       - room_number
     DeviceCommand:
       type: object
@@ -4636,12 +4484,14 @@ components:
           type: boolean
         uptime_hours:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         wifi_rssi:
           type: integer
-          maximum: 2147483647
-          minimum: -2147483648
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
         room:
           type: integer
         room_number:
@@ -4707,12 +4557,14 @@ components:
           format: double
         wifi_rssi:
           type: integer
-          maximum: 2147483647
-          minimum: -2147483648
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
         uptime_seconds:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         timestamp:
           type: string
           format: date-time
@@ -4752,12 +4604,14 @@ components:
           type: boolean
         uptime_hours:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         wifi_rssi:
           type: integer
-          maximum: 2147483647
-          minimum: -2147483648
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
         room:
           type: integer
         room_number:
@@ -4778,6 +4632,11 @@ components:
         channels_count:
           type: integer
           readOnly: true
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/RelayChannel'
+          readOnly: true
         last_heartbeat_timestamp:
           type: string
           readOnly: true
@@ -4793,6 +4652,7 @@ components:
       - building_code
       - building_name
       - calculated_status
+      - channels
       - channels_count
       - created_at
       - floor_level
@@ -4834,18 +4694,34 @@ components:
           type: boolean
         uptime_hours:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         wifi_rssi:
           type: integer
-          maximum: 2147483647
-          minimum: -2147483648
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
         room:
           type: integer
       required:
       - hardware_id
       - name
       - room
+    DeviceRotateTokenResponse:
+      type: object
+      properties:
+        hardware_id:
+          type: string
+        auth_token:
+          type: string
+          description: One-time plaintext secret token for device HTTP authentication.
+        message:
+          type: string
+      required:
+      - auth_token
+      - hardware_id
+      - message
     DeviceTypeEnum:
       enum:
       - ESP32_NODE
@@ -4862,14 +4738,132 @@ components:
         * `CURRENT_SENSOR` - Current Sensor
         * `LIGHTING_BANK` - Lighting Bank
         * `HVAC_FAN_CONTROLLER` - HVAC / Fan Controller
+    DeviceUpdate:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 128
+        hardware_id:
+          type: string
+          maxLength: 64
+        device_type:
+          $ref: '#/components/schemas/DeviceTypeEnum'
+        status:
+          $ref: '#/components/schemas/Status384Enum'
+        mac_address:
+          type: string
+          maxLength: 32
+        ip_address:
+          type: string
+          nullable: true
+        firmware_version:
+          type: string
+          maxLength: 32
+        automation_enabled:
+          type: boolean
+        uptime_hours:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        wifi_rssi:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
+        room:
+          type: integer
+        last_communication_time:
+          type: string
+          format: date-time
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - hardware_id
+      - id
+      - last_communication_time
+      - name
+      - room
+    DeviceUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        hardware_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        device_type:
+          $ref: '#/components/schemas/DeviceTypeEnum'
+        status:
+          $ref: '#/components/schemas/Status384Enum'
+        mac_address:
+          type: string
+          maxLength: 32
+        ip_address:
+          type: string
+          nullable: true
+          minLength: 1
+        firmware_version:
+          type: string
+          minLength: 1
+          maxLength: 32
+        automation_enabled:
+          type: boolean
+        uptime_hours:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        wifi_rssi:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
+        room:
+          type: integer
+      required:
+      - hardware_id
+      - name
+      - room
+    EmailVerificationRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+        token:
+          type: string
+          minLength: 1
+      required:
+      - email
+      - token
     EnergyReading:
       type: object
       properties:
         id:
           type: integer
           readOnly: true
+        event_id:
+          type: string
+          nullable: true
+          description: Device-generated unique idempotency key for this energy reading
+            event.
+          maxLength: 128
         room:
           type: integer
+          nullable: true
         room_number:
           type: string
           readOnly: true
@@ -4908,14 +4902,19 @@ components:
       - building_code
       - device_hardware_id
       - id
-      - room
       - room_number
       - timestamp
     EnergyReadingIngestRequest:
       type: object
       properties:
+        event_id:
+          type: string
+          minLength: 1
+          description: Unique device-generated event/reading ID for idempotent ingestion.
+          maxLength: 128
         room_id:
           type: integer
+          nullable: true
         device_hardware_id:
           type: string
           nullable: true
@@ -4952,7 +4951,7 @@ components:
       required:
       - active_power_watts
       - current_amps
-      - room_id
+      - event_id
     Floor:
       type: object
       properties:
@@ -4969,8 +4968,9 @@ components:
           readOnly: true
         level:
           type: integer
-          maximum: 2147483647
-          minimum: -2147483648
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
           default: 1
         name:
           type: string
@@ -4992,8 +4992,9 @@ components:
           type: integer
         level:
           type: integer
-          maximum: 2147483647
-          minimum: -2147483648
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
           default: 1
         name:
           type: string
@@ -5002,6 +5003,15 @@ components:
       required:
       - building
       - name
+    ForgotPasswordRequestRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+      required:
+      - email
     HeartbeatIngestRequest:
       type: object
       properties:
@@ -5391,6 +5401,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TelemetryReading'
+    PasswordResetConfirmRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+        token:
+          type: string
+          minLength: 1
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        confirm_new_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - confirm_new_password
+      - email
+      - new_password
+      - token
     PatchedAIAlertListRequest:
       type: object
       properties:
@@ -5404,6 +5437,7 @@ components:
           $ref: '#/components/schemas/CategoryEnum'
         room:
           type: integer
+          nullable: true
         device:
           type: integer
           nullable: true
@@ -5480,8 +5514,9 @@ components:
           type: string
         total_floors:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
     PatchedCurrentUserProfileRequest:
       type: object
       properties:
@@ -5501,7 +5536,7 @@ components:
           maxLength: 150
         profile:
           $ref: '#/components/schemas/StaffProfileRequest'
-    PatchedDeviceListRequest:
+    PatchedDeviceUpdateRequest:
       type: object
       properties:
         name:
@@ -5531,12 +5566,14 @@ components:
           type: boolean
         uptime_hours:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         wifi_rssi:
           type: integer
-          maximum: 2147483647
-          minimum: -2147483648
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
         room:
           type: integer
     PatchedFloorRequest:
@@ -5546,18 +5583,34 @@ components:
           type: integer
         level:
           type: integer
-          maximum: 2147483647
-          minimum: -2147483648
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
           default: 1
         name:
           type: string
           minLength: 1
           maxLength: 64
+    PatchedRelayChannelCreateUpdateRequest:
+      type: object
+      properties:
+        channel_index:
+          type: integer
+          minimum: 1
+        label:
+          type: string
+          minLength: 1
+          maxLength: 128
+        is_controllable:
+          type: boolean
+        safety_locked:
+          type: boolean
     PatchedRoomListRequest:
       type: object
       properties:
         floor:
           type: integer
+          nullable: true
         name:
           type: string
           minLength: 1
@@ -5575,8 +5628,9 @@ components:
           format: double
         idle_timer_minutes:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         is_active:
           type: boolean
     PatchedSensorCreateUpdateRequest:
@@ -5584,6 +5638,7 @@ components:
       properties:
         room:
           type: integer
+          nullable: true
         device:
           type: integer
           nullable: true
@@ -5599,6 +5654,92 @@ components:
           maxLength: 16
         is_active:
           type: boolean
+    PendingDeviceCommandItem:
+      type: object
+      properties:
+        command_id:
+          type: string
+        channel_index:
+          type: integer
+        channel_label:
+          type: string
+        target_state:
+          type: boolean
+        action:
+          type: string
+        source:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - action
+      - channel_index
+      - channel_label
+      - command_id
+      - created_at
+      - source
+      - status
+      - target_state
+    PendingDeviceCommandList:
+      type: object
+      properties:
+        device_hardware_id:
+          type: string
+        count:
+          type: integer
+        commands:
+          type: array
+          items:
+            $ref: '#/components/schemas/PendingDeviceCommandItem'
+      required:
+      - commands
+      - count
+      - device_hardware_id
+    RegisterRequest:
+      type: object
+      properties:
+        username:
+          type: string
+          minLength: 1
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        email:
+          title: Email address
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        first_name:
+          type: string
+          maxLength: 150
+        last_name:
+          type: string
+          maxLength: 150
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        password_confirm:
+          type: string
+          writeOnly: true
+          minLength: 1
+        department:
+          type: string
+          default: Campus Facility
+        phone_number:
+          type: string
+          default: ''
+      required:
+      - password
+      - password_confirm
+      - username
     RelayChannel:
       type: object
       properties:
@@ -5607,8 +5748,9 @@ components:
           readOnly: true
         channel_index:
           type: integer
-          maximum: 32767
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         label:
           type: string
           maxLength: 128
@@ -5629,6 +5771,46 @@ components:
       - id
       - label
       - updated_at
+    RelayChannelCreateUpdateRequest:
+      type: object
+      properties:
+        channel_index:
+          type: integer
+          minimum: 1
+        label:
+          type: string
+          minLength: 1
+          maxLength: 128
+        is_controllable:
+          type: boolean
+        safety_locked:
+          type: boolean
+      required:
+      - channel_index
+      - label
+    RelayChannelRequest:
+      type: object
+      properties:
+        channel_index:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        label:
+          type: string
+          minLength: 1
+          maxLength: 128
+        is_on:
+          type: boolean
+        power_watts:
+          type: number
+          format: double
+        is_controllable:
+          type: boolean
+        safety_locked:
+          type: boolean
+      required:
+      - label
     RoleEnum:
       enum:
       - ADMIN
@@ -5645,6 +5827,7 @@ components:
           readOnly: true
         floor:
           type: integer
+          nullable: true
         floor_level:
           type: integer
           readOnly: true
@@ -5675,8 +5858,9 @@ components:
           format: double
         idle_timer_minutes:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         is_active:
           type: boolean
         devices:
@@ -5685,6 +5869,15 @@ components:
         sensors:
           type: string
           readOnly: true
+        live_power_watts:
+          type: string
+          readOnly: true
+        today_energy_kwh:
+          type: string
+          readOnly: true
+        active_appliances_count:
+          type: string
+          readOnly: true
         last_state_change:
           type: string
           format: date-time
@@ -5694,19 +5887,21 @@ components:
           format: date-time
           readOnly: true
       required:
+      - active_appliances_count
       - building_code
       - building_id
       - building_name
       - created_at
       - devices
-      - floor
       - floor_level
       - floor_name
       - id
       - last_state_change
+      - live_power_watts
       - name
       - room_number
       - sensors
+      - today_energy_kwh
     RoomList:
       type: object
       properties:
@@ -5715,6 +5910,7 @@ components:
           readOnly: true
         floor:
           type: integer
+          nullable: true
         floor_level:
           type: integer
           readOnly: true
@@ -5745,8 +5941,9 @@ components:
           format: double
         idle_timer_minutes:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         is_active:
           type: boolean
         devices_count:
@@ -5754,6 +5951,15 @@ components:
           readOnly: true
         sensors_count:
           type: integer
+          readOnly: true
+        live_power_watts:
+          type: string
+          readOnly: true
+        today_energy_kwh:
+          type: string
+          readOnly: true
+        active_appliances_count:
+          type: string
           readOnly: true
         last_state_change:
           type: string
@@ -5764,24 +5970,27 @@ components:
           format: date-time
           readOnly: true
       required:
+      - active_appliances_count
       - building_code
       - building_id
       - building_name
       - created_at
       - devices_count
-      - floor
       - floor_level
       - floor_name
       - id
       - last_state_change
+      - live_power_watts
       - name
       - room_number
       - sensors_count
+      - today_energy_kwh
     RoomListRequest:
       type: object
       properties:
         floor:
           type: integer
+          nullable: true
         name:
           type: string
           minLength: 1
@@ -5799,12 +6008,12 @@ components:
           format: double
         idle_timer_minutes:
           type: integer
-          maximum: 2147483647
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         is_active:
           type: boolean
       required:
-      - floor
       - name
       - room_number
     RoomTypeEnum:
@@ -5827,6 +6036,7 @@ components:
           readOnly: true
         room:
           type: integer
+          nullable: true
         device:
           type: integer
           nullable: true
@@ -5847,13 +6057,13 @@ components:
       required:
       - created_at
       - id
-      - room
       - sensor_type
     SensorCreateUpdateRequest:
       type: object
       properties:
         room:
           type: integer
+          nullable: true
         device:
           type: integer
           nullable: true
@@ -5870,7 +6080,6 @@ components:
         is_active:
           type: boolean
       required:
-      - room
       - sensor_type
     SensorDetail:
       type: object
@@ -5890,6 +6099,7 @@ components:
           type: boolean
         room:
           type: integer
+          nullable: true
         room_number:
           type: string
           readOnly: true
@@ -5930,7 +6140,6 @@ components:
       - floor_level
       - id
       - latest_reading
-      - room
       - room_name
       - room_number
       - sensor_type
@@ -5952,6 +6161,7 @@ components:
           type: boolean
         room:
           type: integer
+          nullable: true
         room_number:
           type: string
           readOnly: true
@@ -5980,7 +6190,6 @@ components:
       - device_hardware_id
       - id
       - latest_reading
-      - room
       - room_name
       - room_number
       - sensor_type
