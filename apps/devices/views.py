@@ -1,4 +1,8 @@
+from contextlib import AbstractContextManager
+from datetime import timedelta
+from typing import cast
 import uuid
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import viewsets, status, filters
@@ -8,6 +12,7 @@ from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter, OpenApiResponse
 
+from apps.devices.authentication import DeviceTokenAuthentication, IsAuthenticatedDevice
 from apps.devices.models import Device, RelayChannel
 from apps.telemetry.models import DeviceHeartbeat
 from apps.rooms.models import Room
@@ -26,6 +31,19 @@ from apps.devices.serializers import (
 )
 from apps.devices.permissions import IsAdminOrReadOnlyStaffDevice, CanDispatchDeviceCommand
 from apps.devices.filters import DeviceFilter
+
+
+def _is_device_admin(user) -> bool:
+    """Return True only for active superusers or staff users with ADMIN StaffProfile role."""
+    if not user or not user.is_authenticated or not user.is_active:
+        return False
+    if user.is_superuser:
+        return True
+    if not user.is_staff:
+        return False
+    profile = getattr(user, 'staff_profile', None)
+    return bool(profile and profile.role == 'ADMIN')
+
 
 @extend_schema_view(
     list=extend_schema(
@@ -251,7 +269,7 @@ class DeviceViewSet(viewsets.ModelViewSet):
     )
     @action(detail=True, methods=['post'], url_path='rotate-token')
     def rotate_token(self, request, pk=None):
-        if not (request.user and request.user.is_staff and getattr(request.user, 'role', '') == 'ADMIN'):
+        if not _is_device_admin(request.user):
             return Response({"detail": "Admin privileges required to rotate device credentials."}, status=status.HTTP_403_FORBIDDEN)
         device = self.get_object()
         raw_token = device.rotate_auth_token()
@@ -263,7 +281,7 @@ class DeviceViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         summary="Revoke Device Auth Token",
-        description="Revokes device authentication credentials immediately blocking MQTT ingestion (Admin only).",
+        description="Revokes device authentication credentials immediately blocking device HTTP ingestion (Admin only).",
         responses={
             200: OpenApiResponse(description="Credentials revoked"),
             403: OpenApiResponse(description="Admin permission required"),
@@ -271,12 +289,105 @@ class DeviceViewSet(viewsets.ModelViewSet):
     )
     @action(detail=True, methods=['post'], url_path='revoke-token')
     def revoke_token(self, request, pk=None):
-        if not (request.user and request.user.is_staff and getattr(request.user, 'role', '') == 'ADMIN'):
+        if not _is_device_admin(request.user):
             return Response({"detail": "Admin privileges required to revoke device credentials."}, status=status.HTTP_403_FORBIDDEN)
         device = self.get_object()
         device.revoke_auth_token()
         return Response({
             "hardware_id": device.hardware_id,
             "message": "Device authentication credentials revoked successfully."
+        }, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Synchronize Device Relay State (ESP32 Reboot Sync)",
+        description=(
+            "Device-authenticated read-only state synchronization endpoint for ESP32 boot/reconnect. "
+            "Expires stale commands and returns reported_state, desired_state, and pending_command_id "
+            "per relay channel without acknowledging commands."
+        ),
+        responses={
+            200: OpenApiResponse(description="Device relay state synchronization payload"),
+            401: OpenApiResponse(description="Missing or invalid device credentials"),
+        }
+    )
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='sync',
+        authentication_classes=[DeviceTokenAuthentication],
+        permission_classes=[IsAuthenticatedDevice],
+    )
+    def sync(self, request):
+        from apps.automation.models import DeviceCommand, CommandStatusChoices
+
+        device = request.auth
+        now = timezone.now()
+        expiry_seconds = max(1, int(getattr(settings, 'DEVICE_COMMAND_EXPIRY_SECONDS', 300)))
+        expiry_cutoff = now - timedelta(seconds=expiry_seconds)
+
+        with cast(AbstractContextManager[None], transaction.atomic()):
+            # Expire stale unacknowledged commands so rebooting devices never execute stale commands
+            DeviceCommand.objects.filter(
+                device_id=device.id,
+                status__in=[CommandStatusChoices.QUEUED, CommandStatusChoices.SENT],
+                created_at__lte=expiry_cutoff,
+            ).update(
+                status=CommandStatusChoices.EXPIRED,
+                failure_reason='Command expired before hardware acknowledgement.',
+                updated_at=now,
+            )
+
+            channels = list(RelayChannel.objects.filter(device=device).order_by('channel_index'))
+            active_commands = list(
+                DeviceCommand.objects.filter(
+                    device_id=device.id,
+                    status__in=[CommandStatusChoices.QUEUED, CommandStatusChoices.SENT],
+                    created_at__gt=expiry_cutoff,
+                ).order_by('created_at', 'id')
+            )
+            acked_channel_ids = set(
+                DeviceCommand.objects.filter(
+                    device_id=device.id,
+                    hardware_ack_at__isnull=False,
+                ).values_list('channel_id', flat=True)
+            )
+
+        # Deterministic: if multiple non-expired pending commands exist for a channel,
+        # the latest queued/sent command determines desired_state and pending_command_id.
+        latest_pending_by_channel: dict[int, DeviceCommand] = {}
+        for cmd in active_commands:
+            latest_pending_by_channel[cmd.channel_id] = cmd
+
+        channel_items = []
+        for ch in channels:
+            reported_known = ch.id in acked_channel_ids
+            reported_state = ch.is_on if reported_known else None
+            pending_cmd = latest_pending_by_channel.get(ch.id)
+
+            if pending_cmd is not None:
+                desired_state = pending_cmd.target_state
+                has_pending = True
+                pending_command_id = str(pending_cmd.command_id)
+            else:
+                desired_state = ch.is_on if reported_known else None
+                has_pending = False
+                pending_command_id = None
+
+            channel_items.append({
+                "channel_index": ch.channel_index,
+                "label": ch.label,
+                "reported_state": reported_state,
+                "desired_state": desired_state,
+                "has_pending_command": has_pending,
+                "pending_command_id": pending_command_id,
+                "is_controllable": ch.is_controllable,
+                "safety_locked": ch.safety_locked,
+            })
+
+        return Response({
+            "device_hardware_id": device.hardware_id,
+            "room_number": device.room.room_number if device.room else None,
+            "server_timestamp": now.isoformat(),
+            "channels": channel_items,
         }, status=status.HTTP_200_OK)
 

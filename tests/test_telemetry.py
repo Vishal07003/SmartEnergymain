@@ -37,12 +37,14 @@ def setup_telemetry_nodes(db):
         hardware_id='ESP32-TT101-01',
         device_type=DeviceTypeChoices.ESP32_NODE
     )
+    device_1_token = device_1.rotate_auth_token()
     device_2 = Device.objects.create(
         room=room_2,
         name='Node TT-102',
         hardware_id='ESP32-TT102-02',
         device_type=DeviceTypeChoices.ESP32_NODE
     )
+    device_2_token = device_2.rotate_auth_token()
 
     sensor_temp = Sensor.objects.create(
         room=room_1,
@@ -67,7 +69,9 @@ def setup_telemetry_nodes(db):
 
     return {
         'device_1': device_1,
+        'device_1_token': device_1_token,
         'device_2': device_2,
+        'device_2_token': device_2_token,
         'sensor_temp': sensor_temp,
         'sensor_lux': sensor_lux,
         'sensor_inactive': sensor_inactive,
@@ -86,9 +90,19 @@ class TestTelemetryIngestionAndRetrieval:
         response = api_client.post('/api/v1/sensors/ingest/telemetry/', payload, format='json')
         assert response.status_code == 401
 
-    def test_valid_telemetry_ingestion(self, api_client, auth_user, setup_telemetry_nodes):
+    def test_user_jwt_cannot_substitute_for_device_auth(self, api_client, auth_user, setup_telemetry_nodes):
         api_client.force_authenticate(user=auth_user)
+        payload = {
+            'device_hardware_id': 'ESP32-TT101-01',
+            'sensor_id': setup_telemetry_nodes['sensor_temp'].id,
+            'value': 23.4
+        }
+        response = api_client.post('/api/v1/sensors/ingest/telemetry/', payload, format='json')
+        assert response.status_code == 403
+
+    def test_valid_telemetry_ingestion(self, api_client, setup_telemetry_nodes):
         sensor = setup_telemetry_nodes['sensor_temp']
+        token = setup_telemetry_nodes['device_1_token']
 
         payload = {
             'device_hardware_id': 'ESP32-TT101-01',
@@ -96,48 +110,73 @@ class TestTelemetryIngestionAndRetrieval:
             'value': 25.8,
             'raw_payload': {'temp_c': 25.8, 'humidity_pct': 52.0}
         }
-        response = api_client.post('/api/v1/sensors/ingest/telemetry/', payload, format='json')
+        response = api_client.post(
+            '/api/v1/sensors/ingest/telemetry/',
+            payload,
+            format='json',
+            HTTP_X_DEVICE_TOKEN=token,
+            HTTP_X_DEVICE_ID='ESP32-TT101-01',
+        )
         assert response.status_code == 201
         assert response.data['status'] == 'RECORDED'
         assert TelemetryReading.objects.filter(sensor=sensor, value=25.8).exists()
 
-    def test_ingestion_rejected_for_unknown_device(self, api_client, auth_user, setup_telemetry_nodes):
-        api_client.force_authenticate(user=auth_user)
-        payload = {
-            'device_hardware_id': 'ESP32-UNKNOWN-999',
-            'sensor_id': setup_telemetry_nodes['sensor_temp'].id,
-            'value': 22.0
-        }
-        response = api_client.post('/api/v1/sensors/ingest/telemetry/', payload, format='json')
-        assert response.status_code == 400
-        assert 'device_hardware_id' in response.data
+    def test_ingestion_rejected_for_unknown_device(self, api_client, setup_telemetry_nodes):
+        token = setup_telemetry_nodes['device_1_token']
+        unauth_resp = api_client.post(
+            '/api/v1/sensors/ingest/telemetry/',
+            {'device_hardware_id': 'ESP32-UNKNOWN-999', 'sensor_id': setup_telemetry_nodes['sensor_temp'].id, 'value': 22.0},
+            format='json',
+            HTTP_X_DEVICE_TOKEN='invalid-token',
+            HTTP_X_DEVICE_ID='ESP32-UNKNOWN-999',
+        )
+        assert unauth_resp.status_code == 401
 
-    def test_ingestion_rejected_for_mismatched_device_and_sensor(self, api_client, auth_user, setup_telemetry_nodes):
-        api_client.force_authenticate(user=auth_user)
-        # Sensor temp belongs to device_1, but device_2's hardware ID is passed
+        spoof_resp = api_client.post(
+            '/api/v1/sensors/ingest/telemetry/',
+            {'device_hardware_id': 'ESP32-UNKNOWN-999', 'sensor_id': setup_telemetry_nodes['sensor_temp'].id, 'value': 22.0},
+            format='json',
+            HTTP_X_DEVICE_TOKEN=token,
+            HTTP_X_DEVICE_ID='ESP32-TT101-01',
+        )
+        assert spoof_resp.status_code == 400
+        assert 'device_hardware_id' in spoof_resp.data
+
+    def test_ingestion_rejected_for_mismatched_device_and_sensor(self, api_client, setup_telemetry_nodes):
         payload = {
             'device_hardware_id': 'ESP32-TT102-02',
             'sensor_id': setup_telemetry_nodes['sensor_temp'].id,
             'value': 22.0
         }
-        response = api_client.post('/api/v1/sensors/ingest/telemetry/', payload, format='json')
+        response = api_client.post(
+            '/api/v1/sensors/ingest/telemetry/',
+            payload,
+            format='json',
+            HTTP_X_DEVICE_TOKEN=setup_telemetry_nodes['device_2_token'],
+            HTTP_X_DEVICE_ID='ESP32-TT102-02',
+        )
         assert response.status_code == 400
         assert 'sensor_id' in response.data
 
-    def test_ingestion_rejected_for_inactive_sensor(self, api_client, auth_user, setup_telemetry_nodes):
-        api_client.force_authenticate(user=auth_user)
+    def test_ingestion_rejected_for_inactive_sensor(self, api_client, setup_telemetry_nodes):
         payload = {
             'device_hardware_id': 'ESP32-TT101-01',
             'sensor_id': setup_telemetry_nodes['sensor_inactive'].id,
             'value': 10.0
         }
-        response = api_client.post('/api/v1/sensors/ingest/telemetry/', payload, format='json')
+        response = api_client.post(
+            '/api/v1/sensors/ingest/telemetry/',
+            payload,
+            format='json',
+            HTTP_X_DEVICE_TOKEN=setup_telemetry_nodes['device_1_token'],
+            HTTP_X_DEVICE_ID='ESP32-TT101-01',
+        )
         assert response.status_code == 400
         assert 'inactive' in str(response.data)
 
-    def test_heartbeat_ingestion_and_burst_debounce(self, api_client, auth_user, setup_telemetry_nodes):
-        api_client.force_authenticate(user=auth_user)
+    def test_heartbeat_ingestion_and_burst_debounce(self, api_client, setup_telemetry_nodes):
         device = setup_telemetry_nodes['device_1']
+        token = setup_telemetry_nodes['device_1_token']
 
         payload = {
             'device_hardware_id': 'ESP32-TT101-01',
@@ -147,7 +186,13 @@ class TestTelemetryIngestionAndRetrieval:
             'wifi_rssi': -62,
             'uptime_seconds': 7200
         }
-        resp1 = api_client.post('/api/v1/sensors/ingest/heartbeat/', payload, format='json')
+        resp1 = api_client.post(
+            '/api/v1/sensors/ingest/heartbeat/',
+            payload,
+            format='json',
+            HTTP_X_DEVICE_TOKEN=token,
+            HTTP_X_DEVICE_ID='ESP32-TT101-01',
+        )
         assert resp1.status_code == 201
         assert resp1.data['status'] == 'HEARTBEAT_RECORDED'
 
@@ -157,7 +202,13 @@ class TestTelemetryIngestionAndRetrieval:
         assert device.uptime_hours == 2
 
         # Immediate re-transmission within debounce window (<10s)
-        resp2 = api_client.post('/api/v1/sensors/ingest/heartbeat/', payload, format='json')
+        resp2 = api_client.post(
+            '/api/v1/sensors/ingest/heartbeat/',
+            payload,
+            format='json',
+            HTTP_X_DEVICE_TOKEN=token,
+            HTTP_X_DEVICE_ID='ESP32-TT101-01',
+        )
         assert resp2.status_code == 200
         assert resp2.data['status'] == 'SUPPRESSED_BURST_DUPLICATE'
 

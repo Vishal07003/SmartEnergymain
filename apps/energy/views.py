@@ -105,7 +105,10 @@ class EnergyIngestView(APIView):
         energy_kwh = serializer.validated_data['energy_kwh']
 
         with transaction.atomic():
-            existing = EnergyReading.objects.filter(event_id=event_id).select_related('room').first()
+            existing = EnergyReading.objects.filter(
+                device=device,
+                event_id=event_id,
+            ).select_related('room').first()
             if existing:
                 return Response({
                     "status": "DUPLICATE_EVENT_IGNORED",
@@ -129,7 +132,10 @@ class EnergyIngestView(APIView):
                         energy_kwh=energy_kwh
                     )
             except IntegrityError:
-                existing = EnergyReading.objects.select_related('room').get(event_id=event_id)
+                existing = EnergyReading.objects.select_related('room').get(
+                    device=device,
+                    event_id=event_id,
+                )
                 return Response({
                     "status": "DUPLICATE_EVENT_IGNORED",
                     "message": f"Energy reading event '{event_id}' was already recorded; daily aggregation unchanged.",
@@ -194,12 +200,30 @@ class EnergySummaryAnalyticsView(APIView):
         responses={200: CampusEnergySummarySerializer}
     )
     def get(self, request):
-        building_id = request.query_params.get('building_id')
-        room_id = request.query_params.get('room_id')
+        building_id_raw = request.query_params.get('building_id')
+        room_id_raw = request.query_params.get('room_id')
+        building_id = None
+        room_id = None
+        if building_id_raw is not None and building_id_raw != '':
+            try:
+                building_id = int(building_id_raw)
+                if building_id <= 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return Response({"detail": "Invalid 'building_id' query parameter; must be a positive integer."}, status=status.HTTP_400_BAD_REQUEST)
+        if room_id_raw is not None and room_id_raw != '':
+            try:
+                room_id = int(room_id_raw)
+                if room_id <= 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return Response({"detail": "Invalid 'room_id' query parameter; must be a positive integer."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            days = max(1, int(request.query_params.get('days', 7)))
+            days = int(request.query_params.get('days', 7))
+            if days < 1 or days > 3650:
+                raise ValueError
         except (TypeError, ValueError):
-            return Response({"detail": "Invalid 'days' query parameter; must be an integer."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"detail": "Invalid 'days' query parameter; must be an integer between 1 and 3650."}, status=status.HTTP_400_BAD_REQUEST)
 
         today = timezone.localdate()
         start_date = today - timedelta(days=days - 1)
@@ -344,7 +368,12 @@ class BuildingComparisonAnalyticsView(APIView):
         responses={200: BuildingComparisonResponseSerializer}
     )
     def get(self, request):
-        days = int(request.query_params.get('days', 30))
+        try:
+            days = int(request.query_params.get('days', 30))
+            if days < 1 or days > 3650:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response({"detail": "Invalid 'days' query parameter; must be an integer between 1 and 3650."}, status=status.HTTP_400_BAD_REQUEST)
         start_date = timezone.now().date() - timedelta(days=days)
 
         buildings = Building.objects.all()

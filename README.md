@@ -2,144 +2,146 @@
 
 AI-Powered Smart Energy Monitoring and Automation System for Educational Institutions.
 
-## Technology Stack
-- **Framework:** Python 3.10+ / Django 5.2 / Django REST Framework
-- **Database:** PostgreSQL 18 with `psycopg` (v3)
-- **Authentication:** JWT via `djangorestframework-simplejwt`
-- **Real-Time / WebSockets:** Django Channels + Daphne ASGI server (Redis-ready)
-- **CORS:** `django-cors-headers` for React Native mobile client
+## Architecture & Technology Stack
+- **Communication:** HTTP REST API over Wi-Fi / Internet (React Native App → Django REST API → PostgreSQL; ESP32 → HTTP REST API → Django Backend → PostgreSQL)
+- **Framework:** Python 3.10+ / Django 5.2 / Django REST Framework (`config.wsgi`)
+- **Database:** PostgreSQL with `psycopg` (v3)
+- **Authentication:** JWT (`djangorestframework-simplejwt`) for mobile/users; `DeviceTokenAuthentication` (`X-Device-Token` + `X-Device-ID`) for ESP32 devices
+- **API Docs:** OpenAPI 3 via `drf-spectacular` (`/api/v1/schema/`, `/api/v1/docs/`, `/api/v1/redoc/`)
 
 ---
 
-## Modular Architecture
+## Modular Structure
 
 ```text
 backend/
-├── config/                  # Core Django & Channels configuration
-│   ├── settings.py          # Environment-driven settings (decouple)
+├── config/                  # Core Django WSGI configuration
+│   ├── settings.py          # Environment-driven settings (python-decouple)
+│   ├── settings_test.py     # In-memory SQLite settings for pytest/test runs
 │   ├── urls.py              # Root routing with /api/v1/ prefix
-│   ├── asgi.py              # ProtocolTypeRouter for HTTP & WebSockets
-│   └── wsgi.py              # WSGI entry point
-├── apps/                    # Modular domain apps
-│   ├── accounts/            # Users, auth tokens, RBAC
-│   ├── staff/               # Staff profile & assigned buildings
-│   ├── rooms/               # Classrooms, labs, occupancy states
-│   ├── devices/             # ESP32 nodes, relays, sub-meters
-│   ├── sensors/             # PIR, Lux, Sound, Temp, CT sensors
-│   ├── telemetry/           # Real-time sensor readings & streams
-│   ├── energy/              # Power (W) and consumption (kWh)
-│   ├── alerts/              # AI-detected anomalies & wastage
-│   ├── analytics/           # Historical & periodic aggregation
-│   └── automation/          # Policy engine, schedules & relay rules
-├── ai_engine/               # Multi-sensor fusion & ML models
+│   └── wsgi.py              # WSGI entry point (PythonAnywhere compatible)
+├── apps/
+│   ├── accounts/            # Users, JWT auth, email/password OTP flows, StaffProfile
+│   ├── rooms/               # Rooms, occupancy states, Building/Floor hierarchy
+│   ├── devices/             # ESP32 nodes, relay channels, device token auth, sync
+│   ├── sensors/             # Sensors, heartbeat & telemetry ingestion
+│   ├── telemetry/           # TelemetryReading & DeviceHeartbeat models
+│   ├── energy/              # Energy ingestion (idempotent event_id) & analytics
+│   ├── alerts/              # AI-detected anomalies & alerts
+│   └── automation/          # Manual control, rules, command queue & ACK
 ├── tests/                   # Pytest suite
 ├── requirements.txt         # Project dependencies
 ├── .env.example             # Template environment variables
-├── .env                     # Local environment settings
 └── manage.py                # Django CLI management script
 ```
 
 ---
 
-## Database Configuration (PostgreSQL 18)
+## Local Development Setup
 
-The backend connects to PostgreSQL via environment variables in `.env`:
-
-```env
-DB_NAME=smart_energy_db
-DB_USER=smart_energy_user
-DB_PASSWORD=smart_energy_secure_password_2026
-DB_HOST=127.0.0.1
-DB_PORT=5432
-```
-
-### Manual PostgreSQL Database & User Setup (If not already created)
-Run the following commands in `psql` (as `postgres` superuser):
-
-```sql
-CREATE DATABASE smart_energy_db;
-CREATE USER smart_energy_user WITH PASSWORD 'smart_energy_secure_password_2026';
-GRANT ALL PRIVILEGES ON DATABASE smart_energy_db TO smart_energy_user;
-ALTER DATABASE smart_energy_db OWNER TO smart_energy_user;
-```
-
----
-
-## Development Commands
-
-1. **Activate Virtual Environment:**
+1. **Create & activate virtual environment:**
    ```powershell
    .\venv\Scripts\Activate.ps1
    ```
-
-2. **Run Django System Check:**
+2. **Copy `.env.example` to `.env` and configure secrets & PostgreSQL:**
+   ```env
+   DEBUG=True
+   SECRET_KEY=<your-50-plus-char-secret>
+   ALLOWED_HOSTS=localhost,127.0.0.1,10.0.2.2,<LAN_IP>
+   DB_NAME=smart_energy_db
+   DB_USER=smart_energy_user
+   DB_PASSWORD=<db-password>
+   DB_HOST=127.0.0.1
+   DB_PORT=5432
+   ```
+   *(For local Wi-Fi ESP32/mobile testing, set a static IP or router DHCP reservation for your host PC and run `python manage.py runserver 0.0.0.0:8000`.)*
+3. **Run checks, migrations, and tests:**
    ```powershell
    python manage.py check
-   ```
-
-3. **Apply Database Migrations:**
-   ```powershell
    python manage.py migrate
-   ```
-
-4. **Start ASGI Server (HTTP & WebSockets):**
-   ```powershell
-   python manage.py runserver
+   pytest
    ```
 
 ---
 
-## Phase 10A: IoT MQTT Integration & Real-Time WebSockets
+## ESP32 HTTP REST API Contract
 
-### 1. MQTT Topic Architecture
+All ESP32 requests authenticate using `X-Device-Token: <raw_token>` (or `Authorization: Device <raw_token>`) and `X-Device-ID: <hardware_id>`:
+- `GET /api/v1/devices/sync/` – Reboot/reconnect state synchronization
+- `POST /api/v1/sensors/ingest/heartbeat/` – Device heartbeat & online status
+- `POST /api/v1/sensors/ingest/telemetry/` – Sensor telemetry ingestion
+- `POST /api/v1/energy/ingest/` – Energy reading ingestion (`event_id` idempotent)
+- `GET /api/v1/automation/commands/pending/` – Poll pending relay commands
+- `POST /api/v1/automation/commands/acknowledge/` – Acknowledge command execution & physical relay state
 
-The system uses standard hierarchical topics configurable by prefix (`smart-energy` by default):
+Device tokens are stored hashed (`auth_token_hash`) and managed via admin-only endpoints:
+- `POST /api/v1/devices/{id}/rotate-token/`
+- `POST /api/v1/devices/{id}/revoke-token/`
 
-| Purpose | Topic Format | Publisher | Subscriber | QoS |
-|---|---|---|---|---|
-| **Telemetry** | `smart-energy/devices/{device_id}/telemetry` | ESP32 / Simulator | Backend Subscriber | 1 |
-| **Heartbeat** | `smart-energy/devices/{device_id}/heartbeat` | ESP32 / Simulator | Backend Subscriber | 1 |
-| **Commands** | `smart-energy/devices/{device_id}/commands` | Backend Dispatcher | ESP32 / Simulator | 1 |
-| **Acknowledgment** | `smart-energy/devices/{device_id}/ack` | ESP32 / Simulator | Backend Subscriber | 1 |
+---
 
-### 2. Device Authentication
+## PythonAnywhere Deployment Guide
 
-Every hardware node is authenticated individually using secure hashed tokens:
-- Stored as hashed values (`auth_token_hash`) via Django's PBKDF2/cryptographic hashers.
-- Tokens can be rotated (`POST /api/v1/devices/{id}/rotate-token/`) or revoked (`POST /api/v1/devices/{id}/revoke-token/`) by campus admins.
-- Raw secret tokens are never exposed in standard API queries or logs.
-- Unregistered devices or invalid tokens are rejected with `UNAUTHORIZED` status without crashing workers.
+### Important PythonAnywhere Plan & Database Compatibility Notes
+- **PostgreSQL Requirement:** PythonAnywhere **free (Beginner) accounts only include MySQL and SQLite**. Running this PostgreSQL-configured backend on PythonAnywhere requires either:
+  1. A **paid PythonAnywhere plan with the PostgreSQL add-on**, OR
+  2. An external managed PostgreSQL database (reachable from your PythonAnywhere paid account; free accounts restrict outbound connections to an allowlist).
+- **Caching:** PythonAnywhere standard plans do not provide Redis. Set `USE_DB_CACHE=True` in `.env` and run `python manage.py createcachetable` (or `ALLOW_IN_MEMORY_CACHE=True` if running a single WSGI worker).
 
-### 3. Background Workers & Startup Commands
-
-Each service runs independently:
-
-1. **MQTT Telemetry & ACK Subscriber Worker:**
-   ```powershell
-   python manage.py run_mqtt_subscriber
+### Deployment Steps
+1. **Upload / clone repository** to `/home/<username>/Smart-Energy-Manager`.
+2. **Create Python 3.10+ virtualenv & install dependencies:**
+   ```bash
+   mkvirtualenv --python=/usr/bin/python3.10 smart-energy-env
+   pip install -r /home/<username>/Smart-Energy-Manager/backend/requirements.txt
    ```
-2. **MQTT Command Dispatcher Worker:**
-   ```powershell
-   python manage.py run_mqtt_command_worker --poll-interval 2.0 --timeout-seconds 30
+3. **Create `/home/<username>/Smart-Energy-Manager/backend/.env`** (never commit `.env`):
+   ```env
+   DEBUG=False
+   SECRET_KEY=<strong-random-50-plus-char-secret>
+   ALLOWED_HOSTS=<username>.pythonanywhere.com
+   CSRF_TRUSTED_ORIGINS=https://<username>.pythonanywhere.com
+   SECURE_SSL_REDIRECT=True
+   SESSION_COOKIE_SECURE=True
+   CSRF_COOKIE_SECURE=True
+
+   DB_NAME=<pg-db-name>
+   DB_USER=<pg-user>
+   DB_PASSWORD=<pg-password>
+   DB_HOST=<pg-host>
+   DB_PORT=<pg-port>
+
+   USE_REDIS_CACHE=False
+   USE_DB_CACHE=True
+   DB_CACHE_TABLE=django_cache_table
    ```
-3. **Simulated ESP32 IoT Node:**
-   ```powershell
-   python -m iot_simulator.run_simulator --hardware-id ESP32_LAB_101 --auth-token <SECRET_TOKEN>
+4. **Run database setup & static collection:**
+   ```bash
+   cd /home/<username>/Smart-Energy-Manager/backend
+   python manage.py check --deploy
+   python manage.py migrate
+   python manage.py createcachetable
+   python manage.py collectstatic --noinput
    ```
-4. **Daphne ASGI Web & WebSocket Server:**
-   ```powershell
-   daphne -b 127.0.0.1 -p 8000 config.asgi:application
-   ```
+5. **Configure PythonAnywhere Web Tab:**
+   - Source code: `/home/<username>/Smart-Energy-Manager/backend`
+   - Working directory: `/home/<username>/Smart-Energy-Manager/backend`
+   - Virtualenv: `/home/<username>/.virtualenvs/smart-energy-env`
+   - Static files mapping: URL `/static/` → `/home/<username>/Smart-Energy-Manager/backend/staticfiles`
+   - WSGI configuration file:
+     ```python
+     import os
+     import sys
+     from dotenv import load_dotenv  # or python-decouple reads .env from cwd
 
-### 4. WebSocket Real-Time Channels
+     path = '/home/<username>/Smart-Energy-Manager/backend'
+     if path not in sys.path:
+         sys.path.insert(0, path)
 
-Live campus streaming endpoints secured with JWT tokens via query param (`?token=<jwt_access_token>`):
-- `ws://localhost:8000/ws/devices/?token=...`: Device status & relay updates.
-- `ws://localhost:8000/ws/rooms/?token=...`: Campus room telemetry feeds.
-- `ws://localhost:8000/ws/rooms/{room_id}/?token=...`: Single room telemetry feed.
-- `ws://localhost:8000/ws/energy/?token=...`: Electrical power & energy consumption stream.
-- `ws://localhost:8000/ws/alerts/?token=...`: AI anomaly & policy alerts stream.
+     os.chdir(path)
+     os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings'
 
-*Note: Unauthenticated connections receive close code `4001`; non-staff/non-admin connections receive `4003`.*
-
-
+     from django.core.wsgi import get_wsgi_application
+     application = get_wsgi_application()
+     ```
+6. **Reload the Web App** from the PythonAnywhere dashboard and verify `https://<username>.pythonanywhere.com/api/v1/schema/`.

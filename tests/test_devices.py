@@ -91,13 +91,18 @@ class TestDeviceManagementAPIs:
 
     def test_admin_can_register_device(self, api_client, admin_user, setup_environment):
         api_client.force_authenticate(user=admin_user)
-        room_id = setup_environment['room_1'].id
+        free_room = Room.objects.create(
+            floor=setup_environment['floor'],
+            name='Free Lab A',
+            room_number='CS-103',
+            is_active=True,
+        )
 
         payload = {
             'name': 'ESP32 Smart Controller',
             'hardware_id': 'ESP32-CTRL-NEW-99',
             'device_type': DeviceTypeChoices.ESP32_NODE,
-            'room': room_id,
+            'room': free_room.id,
             'mac_address': 'AA:BB:CC:DD:EE:FF',
             'ip_address': '192.168.1.150',
             'firmware_version': 'v2.5.0',
@@ -126,15 +131,21 @@ class TestDeviceManagementAPIs:
         assert response.status_code == 400
         assert 'hardware_id' in response.data
 
-    def test_staff_cannot_register_device(self, api_client, staff_user, setup_environment):
+    def test_registered_user_can_register_device(self, api_client, staff_user, setup_environment):
         api_client.force_authenticate(user=staff_user)
+        free_room = Room.objects.create(
+            floor=setup_environment['floor'],
+            name='Free Lab B',
+            room_number='CS-104',
+            is_active=True,
+        )
         payload = {
-            'name': 'Unauthorized Node',
-            'hardware_id': 'ESP32-UNAUTH-01',
-            'room': setup_environment['room_1'].id
+            'name': 'User Registered Node',
+            'hardware_id': 'ESP32-USER-01',
+            'room': free_room.id
         }
         response = api_client.post('/api/v1/devices/', payload, format='json')
-        assert response.status_code == 403
+        assert response.status_code == 201
 
     def test_list_and_filter_devices(self, api_client, staff_user, setup_environment):
         api_client.force_authenticate(user=staff_user)
@@ -218,16 +229,21 @@ class TestDeviceManagementAPIs:
     def test_assign_device_to_valid_room(self, api_client, admin_user, setup_environment):
         api_client.force_authenticate(user=admin_user)
         dev_1 = setup_environment['device_1']
-        new_room_id = setup_environment['room_2'].id
+        free_room = Room.objects.create(
+            floor=setup_environment['floor'],
+            name='Reassignment Lab',
+            room_number='CS-105',
+            is_active=True,
+        )
 
         response = api_client.patch(f'/api/v1/devices/{dev_1.id}/assign-room/', {
-            'room_id': new_room_id
+            'room_id': free_room.id
         }, format='json')
         assert response.status_code == 200
-        assert response.data['new_room'] == 'CS-102'
+        assert response.data['new_room'] == 'CS-105'
 
         dev_1.refresh_from_db()
-        assert dev_1.room_id == new_room_id
+        assert dev_1.room_id == free_room.id
 
     def test_assign_device_to_invalid_or_inactive_room(self, api_client, admin_user, setup_environment):
         api_client.force_authenticate(user=admin_user)
@@ -250,6 +266,7 @@ class TestDeviceManagementAPIs:
     def test_relay_command_validation_and_no_false_hardware_success(self, api_client, staff_user, setup_environment):
         api_client.force_authenticate(user=staff_user)
         dev_1 = setup_environment['device_1']
+        DeviceHeartbeat.objects.create(device=dev_1, power_watts=10.0)
         ch1 = setup_environment['ch1']
         assert ch1.is_on is False
 
