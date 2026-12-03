@@ -212,7 +212,7 @@ class DeviceViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
 
         new_room_id = serializer.validated_data['room_id']
-        with transaction.atomic():
+        with cast(AbstractContextManager[None], transaction.atomic()):
             new_room = Room.objects.select_for_update().get(id=new_room_id)
             if Device.objects.filter(room=new_room).exclude(id=device.id).exists():
                 raise ValidationError({
