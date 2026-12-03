@@ -47,6 +47,7 @@ api_v1_patterns = [
     path('energy/', include('apps.energy.urls', namespace='energy')),
     path('alerts/', include('apps.alerts.urls', namespace='alerts')),
     path('automation/', include('apps.automation.urls', namespace='automation')),
+    path('ai/', include('apps.ai.urls', namespace='ai')),
 ]
 
 urlpatterns = [

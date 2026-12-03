@@ -257,6 +257,10 @@ DEVICE_COMMAND_EXPIRY_SECONDS = config('DEVICE_COMMAND_EXPIRY_SECONDS', default=
 PIR_IDLE_TRANSITION_SECONDS = config('PIR_IDLE_TRANSITION_SECONDS', default=60, cast=int)
 PIR_NO_MOTION_GRACE_SECONDS = config('PIR_NO_MOTION_GRACE_SECONDS', default=300, cast=int)
 
+# Optional Electricity Tariff (INR per kWh); remains None unless explicitly configured
+_raw_tariff = config('ENERGY_TARIFF_INR_PER_KWH', default='')
+ENERGY_TARIFF_INR_PER_KWH = float(_raw_tariff) if str(_raw_tariff).strip() else None
+
 os.makedirs(BASE_DIR / 'logs', exist_ok=True)
 
 LOGGING = {
